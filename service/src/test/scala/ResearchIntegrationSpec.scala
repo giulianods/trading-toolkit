@@ -1,7 +1,7 @@
 package io.greensheep.trading.service.services
 
 import io.github.zeal18.zio.mongodb.driver.MongoClient
-import io.greensheep.trading.core.types.{CashEntry, HistoryEdit, MarketId, Markets, PortfolioOpening, PortfolioTrade, Quote}
+import io.greensheep.trading.core.types.{CashEntry, HistoryEdit, MarketId, Markets, PortfolioAccount, PortfolioOpening, PortfolioTrade, Quote}
 import io.greensheep.trading.dataservice.{MarketStore, MongoDataRepo}
 import io.greensheep.trading.service.app.AppHealth
 import zio.*
@@ -20,6 +20,68 @@ object ResearchIntegrationSpec extends ZIOSpecDefault {
     .flatMap(s => ZIO.fromEither(s.fromJson[A]).mapError(e => new RuntimeException(s"${response.status}: $e")))
 
   override def spec = suite("Reports and portfolio persistence")(
+    test("manager portfolios isolate cash, fills, valuation, edits and version tokens in one market") {
+      ZIO.scoped {
+        for {
+          mongo <- ZIO.service[MongoClient]
+          http <- ZIO.service[Client]
+          provider = "managers-" + UUID.randomUUID.toString
+          market = Markets.RoBvb.copy(id = MarketId("ro", provider))
+          other = Markets.RoBvb.copy(id = MarketId("ro", provider + "-other"))
+          store = new MarketStore(mongo, Seq(market, other))
+          db <- ZIO.acquireRelease(ZIO.succeed(store.database(market)))(_.drop().orDie)
+          _ <- ZIO.acquireRelease(ZIO.succeed(store.database(other)))(_.drop().orDie)
+          rest = ApiEndpoints.routes(store, http).toHttpApp
+          mcp = McpEndpoints.routes(rest).toHttpApp
+          base = s"/markets/ro/$provider"
+          read = (suffix: String) => ZIO.fromEither(URL.decode(s"$base$suffix")).flatMap(url => rest.runZIO(Request.get(url)))
+          write = (suffix: String, body: String) => ZIO.fromEither(URL.decode(s"$base$suffix")).flatMap(url =>
+            rest.runZIO(post(s"$base/portfolio", body).copy(url = url)))
+          call = (name: String, args: String) => mcp.runZIO(post("/mcp",
+            s"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name","arguments":{$args}}}""")
+            .copy(headers = Headers(Header.Custom("Content-Type","application/json"),
+              Header.Custom("Accept","application/json, text/event-stream")))).flatMap(_.body.asString)
+          mktArgs = s""""country":"ro","provider":"$provider""""
+          trend = PortfolioAccount("trend", "Trend manager", Some("Momentum"))
+          value = PortfolioAccount("value", "Value manager")
+          trade = PortfolioTrade("same-id", "TLV", "buy", 5, 10, Instant.parse("2025-05-01T10:00:00Z"))
+          before <- write("/portfolio/trades", trade.copy(quantity = 1).toJson)
+          trendCreated <- call("create_portfolio", s"""$mktArgs,"body":${trend.toJson}""")
+          valueCreated <- write("/portfolios", value.toJson)
+          identical <- write("/portfolios", trend.toJson)
+          duplicate <- write("/portfolios", trend.copy(name = "Other name").toJson)
+          reserved <- write("/portfolios", PortfolioAccount.Default.toJson)
+          list <- read("/portfolios").flatMap(decode[Seq[PortfolioAccount]])
+          otherList <- rest.runZIO(Request.get(s"/markets/ro/${other.id.provider}/portfolios")).flatMap(decode[Seq[PortfolioAccount]])
+          emptyTrend <- read("/portfolio?portfolioId=trend").flatMap(decode[ResearchServices.PortfolioView])
+          emptyValue <- read("/portfolio?portfolioId=value").flatMap(decode[ResearchServices.PortfolioView])
+          edit = s"""{"expectedVersion":"${emptyTrend.version}","opening":{"initialCapital":200,"inceptionAt":"${trade.executedAt.minusSeconds(1)}"},"cashEntries":[{"id":"wire","kind":"deposit","amount":25,"executedAt":"${trade.executedAt}"}]}"""
+          wrongLedger <- write("/portfolio/history?portfolioId=value", edit)
+          applied <- call("edit_portfolio_history", s"""$mktArgs,"portfolioId":"trend","body":$edit""")
+          shortFill = s"""{"id":"same-id","ticker":"TLV","side":"buy","quantity":5,"price":10,"executedAt":"${trade.executedAt}"}"""
+          trendFill <- call("post_markets_country_provider_portfolio_trades", s"""$mktArgs,"portfolioId":"trend","body":$shortFill""")
+          valueFill <- write("/portfolio/trades?portfolioId=value", trade.copy(quantity = 12).toJson)
+          unknown <- write("/portfolio/trades?portfolioId=typo", trade.toJson)
+          _ <- MongoDataRepo.replaceDailyQuotes("TLV", Seq(Quote(LocalDate.parse("2025-05-02"), 12, 12, 12, 12, 100)))
+            .provide(ZLayer.succeed(db))
+          trendView <- read("/portfolio?portfolioId=trend").flatMap(decode[ResearchServices.PortfolioView])
+          valueView <- read("/portfolio?portfolioId=value").flatMap(decode[ResearchServices.PortfolioView])
+          defaultView <- read("/portfolio").flatMap(decode[ResearchServices.PortfolioView])
+          toolsList <- call("list_portfolios", mktArgs)
+        } yield assertTrue(before.status == Status.Created, valueCreated.status == Status.Created,
+          trendCreated.contains("\"status\":201"), identical.status == Status.Ok, duplicate.status == Status.Conflict,
+          reserved.status == Status.BadRequest, list == Seq(PortfolioAccount.Default, trend, value),
+          otherList == Seq(PortfolioAccount.Default), emptyTrend.version != emptyValue.version, emptyTrend.trades.isEmpty,
+          wrongLedger.status == Status.Conflict, applied.contains("\"isError\":false"), trendFill.contains("\"status\":201"),
+          valueFill.status == Status.Created, unknown.status == Status.NotFound, toolsList.contains("Trend manager"),
+          trendView.account == trend, trendView.cash == 175, trendView.equity == 235, trendView.cashEntries.size == 1,
+          trendView.tradeHistory.head.remainingQuantity == 5, trendView.history.last.equity == 235,
+          valueView.account == value, valueView.cash == 99880, valueView.equity == 100024,
+          valueView.cashEntries.isEmpty, valueView.trades.map(_.quantity) == Seq(BigDecimal(12)),
+          defaultView.account == PortfolioAccount.Default, defaultView.trades.map(_.quantity) == Seq(BigDecimal(1)),
+          defaultView.version == "0-1")
+      }.provide(MongoClient.live(mongoUrl), Client.default, AppHealth.layer)
+    },
     test("agent reconstructs a statement, corrects and removes old fills, and continues from the rebuilt balance") {
       ZIO.scoped {
         for {

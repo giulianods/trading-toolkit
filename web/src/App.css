@@ -164,6 +164,16 @@ button:focus-visible, select:focus-visible { outline: 2px solid #34d399; outline
 .markdown-content blockquote { margin-left: 0; padding-left: 20px; border-left: 3px solid #34d399; color: #94a0b2; }
 .markdown-content table { display: block; overflow-x: auto; }
 .portfolio-summary { display: grid; grid-template-columns: 2fr repeat(4, 1fr); gap: 24px; margin-bottom: 32px; align-items: center; }
+.portfolio-account-panel { margin-bottom: 26px; }
+.portfolio-account-toolbar, .portfolio-account-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.portfolio-account-toolbar label { min-width: min(100%, 220px); max-width: 100%; }
+.portfolio-account-panel label { display: grid; gap: 6px; color: #a7b3c4; font-size: 12px; }
+.portfolio-account-panel select, .portfolio-account-panel input { min-width: 0; height: 34px; padding: 5px 8px; color: #e2e8f0; background: #101621; border: 1px solid #465267; border-radius: 6px; font: inherit; }
+.portfolio-account-form { margin-top: 12px; padding: 16px; border: 1px solid #303c4e; border-radius: 8px; }
+.portfolio-account-form label { display: block; }
+.portfolio-account-form input { display: block; margin-top: 6px; }
+.portfolio-account-form [role=alert] { flex-basis: 100%; color: #fca5a5; }
+.portfolio-account-id { margin: 8px 0 0; }
 .portfolio-summary > div { display: flex; flex-direction: column; gap: 10px; }
 .portfolio-summary span { font-size: 11px; color: #94a0b2; }
 .portfolio-summary strong { font-size: 21px; font-weight: 500; font-variant-numeric: tabular-nums; }

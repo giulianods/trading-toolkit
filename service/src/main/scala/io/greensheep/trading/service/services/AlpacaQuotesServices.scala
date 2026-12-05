@@ -3,7 +3,7 @@ package io.greensheep.trading.service.services
 import io.github.zeal18.zio.mongodb.driver.MongoDatabase
 import io.greensheep.providers.massive.MassiveAsyncApi
 import io.greensheep.providers.massive.datatypes.Ticker
-import io.greensheep.trading.core.types.{MarketDefinition, Quote, StockDescription}
+import io.greensheep.trading.core.types.{MarketIndex, MarketDefinition, Quote, StockDescription}
 import io.greensheep.trading.dataservice.{MongoDataRepo, StockUniverse}
 import zio.*
 import zio.http.Client
@@ -48,7 +48,8 @@ object AlpacaQuotesServices {
       _ <- previous match {
         case Some(_) => MongoDataRepo.updateUniverseQuotes(symbols, last)
         case None => MongoDataRepo.saveStockUniverse(
-          StockUniverse("stock-universe", "stock-universe", market.dataSource, last, epoch, market.timeZone, symbols)
+          StockUniverse("stock-universe", "stock-universe", market.dataSource, last, epoch, market.timeZone, symbols,
+            indexes = MarketIndex.forCountry(market.id.country))
         )
       }
       _ <- ZIO.logInfo(s"Alpaca refreshed ${symbols.size} symbols through $last")

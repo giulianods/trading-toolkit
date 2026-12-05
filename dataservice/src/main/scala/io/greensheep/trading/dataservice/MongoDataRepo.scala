@@ -8,13 +8,13 @@ import io.github.zeal18.zio.mongodb.driver.sorts.Sort
 import io.github.zeal18.zio.mongodb.bson.BsonDocument
 import io.github.zeal18.zio.mongodb.driver.{MongoClient, MongoDatabase, filters, updates}
 import io.greensheep.trading.core.screens.{BreadthIndicators => MarketBreadth}
-import io.greensheep.trading.core.types.{DailyQuoteData, IncomeStatements, MarketId, Markets, Quote, ScreenStats, Stock, StockDescription, Watchlist}
+import io.greensheep.trading.core.types.{DailyQuoteData, IncomeStatements, MarketId, MarketIndex, Markets, Quote, ScreenStats, Stock, StockDescription, Watchlist}
 import zio.*
 import zio.stream.ZStream
 import zio.interop.reactivestreams.*
 import io.github.zeal18.zio.mongodb.bson.codecs.Codec.*
 import io.github.zeal18.zio.mongodb.bson.codecs.{CaseClassCodec, Codec, Decoder, Encoder}
-import org.bson.{BsonDocumentReader, BsonNull, BsonWriter}
+import org.bson.{BsonArray, BsonDocumentReader, BsonNull, BsonWriter}
 import org.bson.codecs.{BsonDocumentCodec, EncoderContext}
 import org.bson.codecs.configuration.CodecRegistries
 
@@ -121,6 +121,7 @@ object MongoDataRepo {
         val document = documentCodec.decode(reader, context)
         // Universes saved before issuer grouping have no issuer mapping.
         if (!document.containsKey("issuerByTicker")) document.put("issuerByTicker", BsonNull.VALUE)
+        if (!document.containsKey("indexes")) document.put("indexes", new BsonArray())
         derived.decode(new BsonDocumentReader(document), context)
       }
     )
@@ -198,6 +199,13 @@ object MongoDataRepo {
     ZIO.serviceWithZIO[MongoDatabase] { db =>
       stockUniverseCollection(db)
         .updateOne(filters.eq("_id", "stock-universe"), updates.set("lastUpdateFinancials", day))
+        .unit
+    }
+
+  def setUniverseIndexes(indexes: Seq[MarketIndex]): ZIO[MongoDatabase, Throwable, Unit] =
+    ZIO.serviceWithZIO[MongoDatabase] { db =>
+      stockUniverseCollection(db)
+        .updateOne(filters.eq("_id", "stock-universe"), updates.set("indexes", indexes))
         .unit
     }
 

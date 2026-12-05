@@ -48,7 +48,7 @@ final case class UdfHistory(
     h: Option[Seq[Double]] = None,
     l: Option[Seq[Double]] = None,
     c: Option[Seq[Double]] = None,
-    v: Option[Seq[Double]] = None
+    v: Option[Seq[Option[Double]]] = None
 ) {
   def bars: Seq[BvbBar] =
     if (s == "no_data") Seq.empty
@@ -58,7 +58,6 @@ final case class UdfHistory(
       val highs = h.getOrElse(opens)
       val lows = l.getOrElse(opens)
       val closes = c.getOrElse(opens)
-      val volumes = v.getOrElse(Seq.fill(times.size)(0.0))
       times.indices.map { i =>
         BvbBar(
           time = times(i),
@@ -66,7 +65,7 @@ final case class UdfHistory(
           high = highs.lift(i).getOrElse(0.0),
           low = lows.lift(i).getOrElse(0.0),
           close = closes.lift(i).getOrElse(0.0),
-          volume = volumes.lift(i).getOrElse(0.0).toLong
+          volume = v.flatMap(_.lift(i)).flatten.fold(0L)(_.toLong)
         )
       }
     }

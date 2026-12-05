@@ -16,12 +16,53 @@ servers:
 tags:
   - name: Status
   - name: Quotes
+  - name: Indexes
   - name: Financials
   - name: Watchlists
   - name: Metadata
   - name: Breadth
   - name: MCP
 paths:
+  /markets/{country}/{provider}/indexes:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+    get:
+      operationId: list_market_indexes
+      tags: [Indexes]
+      summary: List named benchmark indexes in a market's stock universe
+      responses:
+        '200':
+          description: Index catalog, separate from the market's stocks
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/MarketIndex'}
+        '404': {description: Unknown or disabled market}
+  /markets/{country}/{provider}/indexes/history:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+    get:
+      operationId: get_index_history
+      tags: [Indexes]
+      summary: Read daily index levels by name or symbol
+      parameters:
+        - in: query
+          name: name
+          required: true
+          description: Index name, symbol, or listed alias. Matching is case-insensitive.
+          schema: {type: string, minLength: 1, maxLength: 100}
+          example: S&P 500
+      responses:
+        '200':
+          description: Oldest-first OHLC index levels in points. Bars are empty before the first successful backfill.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IndexHistory'}
+        '400': {$ref: '#/components/responses/BadRequestText'}
+        '404': {description: Unknown market or index}
   /markets/{country}/{provider}/report-agents:
     parameters:
       - $ref: '#/components/parameters/CountryParam'
@@ -98,10 +139,50 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/MarketReport'}
         '404': {description: Report or market not found}
+  /markets/{country}/{provider}/portfolios:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+    get:
+      operationId: list_portfolios
+      tags: [Portfolio]
+      summary: List the default portfolio and named manager portfolios in a market
+      responses:
+        '200':
+          description: Portfolio accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PortfolioAccount'}
+    post:
+      operationId: create_portfolio
+      tags: [Portfolio]
+      summary: Create a portfolio for a manager or strategy in a market
+      description: Choose a stable ID for future reads, history edits, and trade writes. A new portfolio starts with the market's default opening capital. Identical retries return the existing portfolio.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PortfolioAccount'}
+      responses:
+        '201':
+          description: Created portfolio
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PortfolioAccount'}
+        '200':
+          description: Identical portfolio already exists
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PortfolioAccount'}
+        '400': {$ref: '#/components/responses/BadRequestText'}
+        '409': {description: Portfolio ID already exists with different details}
   /markets/{country}/{provider}/portfolio:
     parameters:
       - $ref: '#/components/parameters/CountryParam'
       - $ref: '#/components/parameters/ProviderParam'
+      - $ref: '#/components/parameters/PortfolioIdParam'
     get:
       tags: [Portfolio]
       summary: Read portfolio balances, holdings, history, performance statistics and edit version
@@ -118,16 +199,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PortfolioView'}
+        '404': {description: Unknown market or portfolio}
   /markets/{country}/{provider}/portfolio/trades:
     parameters:
       - $ref: '#/components/parameters/CountryParam'
       - $ref: '#/components/parameters/ProviderParam'
+      - $ref: '#/components/parameters/PortfolioIdParam'
     post:
       tags: [Portfolio]
       summary: Record an executed paper buy or sell
       description: |
         Submit fills in chronological order. Use a stable unique id for retries.
-        Identical retries return 200; conflicting ids return 409. Concurrent requests
+        Trade IDs are scoped to the selected portfolio. Identical retries return 200; conflicting ids return 409. Concurrent requests
         atomically update bounded trade buckets and balance checkpoints in MongoDB transactions.
         Buys require sufficient cash and sells sufficient shares.
         Future executions, invalid values and more than eight decimal places are rejected.
@@ -149,17 +232,19 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PortfolioTrade'}
         '400': {$ref: '#/components/responses/BadRequestText'}
+        '404': {description: Unknown market or portfolio}
         '409': {description: Conflicting trade id or concurrent update; retry with the same id}
   /markets/{country}/{provider}/portfolio/history:
     parameters:
       - $ref: '#/components/parameters/CountryParam'
       - $ref: '#/components/parameters/ProviderParam'
+      - $ref: '#/components/parameters/PortfolioIdParam'
     post:
       operationId: edit_portfolio_history
       tags: [Portfolio]
       summary: Reconstruct or correct brokerage statement history and opening capital
       description: |
-        Read the market portfolio first and pass its version as expectedVersion. Supply only changed entries.
+        Read the selected portfolio first and pass its version as expectedVersion. Supply only changed entries.
         Set opening to the cash balance and timestamp at inception. Upsert fills or cash entries by stable
         statement ID, or remove IDs. Times may be backdated. At equal times cash entries precede fills,
         existing entries retain their order, and new entries follow request order. All changes replay
@@ -196,6 +281,7 @@ paths:
                 properties:
                   version: {type: string}
         '400': {$ref: '#/components/responses/BadRequestText'}
+        '404': {description: Unknown market or portfolio}
         '409': {description: Stale version. Read current history and reconcile before retrying.}
   /mcp:
     post:
@@ -868,6 +954,14 @@ components:
       schema:
         type: string
       example: massive
+    PortfolioIdParam:
+      name: portfolioId
+      in: query
+      description: Portfolio account ID in this market. Omit or use default for the original market portfolio. Unknown IDs return 404.
+      schema:
+        type: string
+        default: default
+        pattern: '^[a-z0-9][a-z0-9-]{0,39}$'
     TickerParam:
       name: ticker
       in: path
@@ -920,6 +1014,40 @@ components:
         markdown: {type: string}
         asOf: {type: string, format: date}
         createdAt: {type: string, format: date-time}
+    MarketIndex:
+      type: object
+      required: [symbol, name, currency, aliases]
+      properties:
+        symbol: {type: string}
+        name: {type: string}
+        currency: {type: string}
+        aliases: {type: array, items: {type: string}}
+    IndexHistory:
+      type: object
+      required: [index, bars]
+      properties:
+        index: {$ref: '#/components/schemas/MarketIndex'}
+        source: {type: string}
+        sourceSymbol: {type: string}
+        bars:
+          type: array
+          items:
+            type: object
+            required: [day, open, high, low, close]
+            properties:
+              day: {type: string, format: date}
+              open: {type: number}
+              high: {type: number}
+              low: {type: number}
+              close: {type: number}
+    PortfolioAccount:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$', description: Stable account ID. The ID default is reserved.}
+        name: {type: string, minLength: 1, maxLength: 100}
+        strategy: {type: string, maxLength: 300}
     PortfolioTrade:
       type: object
       additionalProperties: false
@@ -987,6 +1115,7 @@ components:
     PortfolioView:
       type: object
       properties:
+        account: {$ref: '#/components/schemas/PortfolioAccount'}
         currency: {type: string, enum: [RON, USD, CAD, EUR, JPY]}
         initialCapital: {type: number}
         initialCapitalDecimal: {type: string, description: Exact opening balance for decimal-preserving editors}

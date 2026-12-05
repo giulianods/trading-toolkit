@@ -30,6 +30,11 @@ object BvbModelSpec extends ZIOSpecDefault {
         decoded.toOption.exists(_.bars.head.volume == 1000)
       )
     },
+    test("index history accepts an explicit null trading volume") {
+      val decoded = """{"s":"ok","t":[1704067200],"o":[200],"h":[212],"l":[199],"c":[210],"v":[null]}"""
+        .fromJson[UdfHistory]
+      assertTrue(decoded.exists(_.bars.head.close == 210), decoded.exists(_.bars.head.volume == 0))
+    },
     test("no_data is an empty series") {
       val decoded = """{"s":"no_data"}""".fromJson[UdfHistory]
       assertTrue(decoded.toOption.exists(_.bars.isEmpty))

@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
-import { fetchPortfolio } from '../api';
+import { fetchPortfolio, fetchPortfolios } from '../api';
 import EquityChart from './EquityChart';
 import TradeHistory, { TradeFills } from './TradeHistory';
+import PortfolioAccounts from './PortfolioAccounts';
 
 const number = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 8 });
 const pnlClass = (v) => Number(v) >= 0 ? 'pnl-positive' : 'pnl-negative';
@@ -28,19 +29,46 @@ function Performance({ stats }) {
 }
 
 export default function Portfolio({ market }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+  const [accounts, setAccounts] = useState([{ id: 'default', name: 'Default portfolio' }]);
+  const [selected, setSelected] = useState('default');
+  const [directoryError, setDirectoryError] = useState(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setData(null); setError(null);
-    fetchPortfolio(market, controller.signal).then(setData).catch((e) => { if (!controller.signal.aborted) setError(e.message); });
+    setDirectoryError(null);
+    fetchPortfolios(market, controller.signal).then(result => {
+      if (!controller.signal.aborted) setAccounts(result);
+    }).catch(e => { if (!controller.signal.aborted) setDirectoryError(e.message); });
     return () => controller.abort();
   }, [market, refresh]);
-  const money = (v) => Number(v).toLocaleString(undefined, { style: 'currency', currency: data?.currency || 'USD' });
+
+  function showCreated(account) {
+    setAccounts(rows => rows.some(row => row.id === account.id) ? rows : [...rows, account]);
+    setSelected(account.id);
+    setRefresh(v => v + 1);
+  }
+
   return <section className="workspace-section">
-    <div className="section-title"><div><h1>Portfolio</h1><p>{market.label} · Cash account</p></div><button className="secondary-button" onClick={() => setRefresh((v) => v + 1)}>Refresh portfolio</button></div>
-    {error ? <div className="section-empty" role="alert">{error}</div> : !data ? <div className="section-empty" role="status">Loading portfolio…</div> : <>
+    <div className="section-title"><div><h1>Portfolio</h1><p>{market.label} · Cash account</p></div><button className="secondary-button" onClick={() => setRefresh(v => v + 1)}>Refresh portfolio</button></div>
+    <PortfolioAccounts market={market} accounts={accounts} selected={selected} onSelect={setSelected}
+      onCreated={showCreated} directoryError={directoryError} />
+    <PortfolioDashboard key={selected} market={market} portfolioId={selected} refresh={refresh} />
+  </section>;
+}
+
+function PortfolioDashboard({ market, portfolioId, refresh }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(null); setError(null);
+    fetchPortfolio(market, controller.signal, portfolioId).then(result => {
+      if (!controller.signal.aborted) setData(result);
+    }).catch((e) => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [market, portfolioId, refresh]);
+  const money = (v) => Number(v).toLocaleString(undefined, { style: 'currency', currency: data?.currency || 'USD' });
+  return error ? <div className="section-empty" role="alert">{error}</div> : !data ? <div className="section-empty" role="status">Loading portfolio…</div> : <>
       <div className="portfolio-summary">
         <div className="equity-summary"><span>Portfolio value</span><strong>{money(data.equity)}</strong><small className={pnlClass(data.totalPnl)}>{money(data.totalPnl)} ({metric(data.returnPercent, '%')}) all time</small></div>
         {[['Cash / buying power', data.cash], ['Invested', data.marketValue], ['Realized P/L', data.realizedPnl], ['Unrealized P/L', data.unrealizedPnl]].map(([label, value]) => <div key={label}><span>{label}</span><strong className={label.includes('P/L') ? pnlClass(value) : ''}>{money(value)}</strong></div>)}
@@ -62,6 +90,5 @@ export default function Portfolio({ market }) {
           {data.cashEntries.map((c) => <tr key={c.id}><td>{new Date(c.executedAt).toLocaleString()}</td><th>{c.kind}</th><td>{money(['fee', 'withdrawal'].includes(c.kind) ? -c.amount : c.amount)}</td><td className="trade-notes">{c.notes || '—'}</td></tr>)}
         </tbody></table></div></div>}
       <p className="muted portfolio-note">Positions use stored daily closes or the last fill price. Cost basis includes buy fees.</p>
-    </>}
-  </section>;
+    </>;
 }

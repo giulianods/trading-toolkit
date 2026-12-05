@@ -119,4 +119,14 @@ export const fetchReports = (market, signal, offset = 0, agentName = null) => {
   const agent = agentName === null ? '' : `&agentName=${encodeURIComponent(agentName)}`;
   return fetchSection(market, `reports?limit=50&offset=${offset}${agent}`, signal);
 };
-export const fetchPortfolio = (market, signal) => fetchSection(market, 'portfolio', signal);
+export const fetchPortfolios = (market, signal) => fetchSection(market, 'portfolios', signal);
+export const fetchPortfolio = (market, signal, portfolioId = 'default') =>
+  fetchSection(market, portfolioId === 'default' ? 'portfolio' : `portfolio?portfolioId=${encodeURIComponent(portfolioId)}`, signal);
+
+export async function createPortfolio(market, account) {
+  const res = await fetch(apiPath(`${marketRoot(market)}/portfolios`), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(account),
+  });
+  if (!res.ok) throw new Error(await res.text().catch(() => '') || `Create portfolio: ${res.status}`);
+  return res.json();
+}

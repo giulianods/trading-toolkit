@@ -31,6 +31,8 @@ Agents can use REST or the equivalent MCP tools:
 | POST | `/markets/{country}/{provider}/reports` | Publish `{title, markdown, asOf, agentName}`; returns 201 with generated ID/publication time |
 | GET | `/markets/{country}/{provider}/reports/{id}` | Read one report |
 | GET | `/markets/{country}/{provider}/portfolio` | Balances, positions, daily equity history, newest-first fills |
+| GET | `/markets/{country}/{provider}/portfolios` | List the default portfolio and named manager portfolios |
+| POST | `/markets/{country}/{provider}/portfolios` | Create a manager portfolio with `{id, name, strategy?}` |
 | POST | `/markets/{country}/{provider}/portfolio/history` | Set opening capital, backfill, correct or remove trades and cash entries in a single edit |
 | POST | `/markets/{country}/{provider}/portfolio/trades` | Record `{id, ticker, side, quantity, price, executedAt, fees?, notes?}` |
 
@@ -57,6 +59,14 @@ marked `priceSource: last_fill`. History uses only fills and prices through each
 UTC date. Refresh the section to see subsequent agent updates. Report writing and
 portfolio decisions are performed by your external agent; the toolkit provides
 storage, validation and display, and does not schedule an LLM itself.
+
+### Manager portfolios
+
+Use the **Manager portfolio** selector on the Portfolio page to switch between track records in the selected market. Use **New portfolio** to register a manager or strategy with a stable ID. A manager can run several strategies by giving each portfolio its own ID.
+
+An agent can call `create_portfolio` with `{"country":"ro","provider":"bvb","body":{"id":"trend","name":"Trend manager","strategy":"Momentum"}}`. Use `list_portfolios` to discover accounts. Include `portfolioId: "trend"` in the arguments to the existing portfolio read, trade recording, and history editing MCP tools. REST uses the same selector as a query parameter, for example `/markets/ro/bvb/portfolio?portfolioId=trend`. The ID `default` or an omitted selector uses the original market ledger.
+
+Each account has its own opening balance, cash, positions, trade IDs, equity history, and performance. Accounts share the selected market's quote feed. New accounts start with 100,000 in the market currency. Set another opening balance with `edit_portfolio_history` using the version obtained from that account.
 
 ### Reconstructing a brokerage statement
 
@@ -136,6 +146,22 @@ CI runs these tests before packaging. For an externally supplied disposable
 replica set, set `RESEARCH_TEST_MONGODB_URL` and run the same sbt test targets.
 Production database conversion and deployment are separate operator actions;
 the development Compose changes do not reconfigure an existing remote server.
+
+## Market benchmark indexes
+
+The market's `stock-universe` document has an `indexes` catalog alongside its stock `symbols`. Daily index levels live in each profile's `daily-index-quotes` collection. These series are benchmark levels in points and have no traded volume.
+
+| Market | Benchmarks | Historical feed |
+|---|---|---|
+| RO BVB | BET | BVB |
+| US profiles | S&P 500, Nasdaq Composite, Nasdaq-100, Russell 2000, Dow Jones Industrial Average | EODHD with `eodhd.api.key` or Yahoo Finance when that key is absent |
+| Germany Xetra | DAX Performance Index | EODHD with `eodhd.api.key` or Yahoo Finance when that key is absent |
+| Japan J-Quants | TOPIX | J-Quants TOPIX API |
+| Canada EODHD | S&P/TSX Composite | EODHD |
+
+With index jobs enabled, startup backfills up to 23 months through the latest completed market day, subject to provider history and plan access. The market's quote schedule then refreshes indexes independently and rechecks the previous seven calendar days for corrections. Setting both `TTK_SKIP_INITIALIZATION` and `TTK_SKIP_CRON` skips provider fetches. Index job results are available under `indexes:<market-id>` in `/status`. EODHD keys must include index history, and TOPIX needs a J-Quants plan that includes it.
+
+Use `GET /markets/{country}/{provider}/indexes` or MCP `list_market_indexes` to discover symbols, names, and aliases. Use `GET /markets/{country}/{provider}/indexes/history?name=S%26P%20500` or MCP `get_index_history` with `{"country":"us","provider":"alpaca","name":"S&P 500"}` to retrieve daily OHLC levels and the source. A known index has an empty `bars` array before its first successful backfill.
 
 ## Connect an agent through MCP
 

@@ -1,6 +1,7 @@
 package io.greensheep.providers.jquants
 
 import io.greensheep.providers.jquants.datatypes.*
+import io.greensheep.trading.core.types.IndexBar
 import io.greensheep.trading.core.utils.LocalConfig
 import zio.*
 import zio.http.Client
@@ -37,6 +38,22 @@ final class JquantsClient(limiter: JquantsRateLimiter, apiKey: String) {
   /** All bars for one calendar day (efficient for free-tier rate limits). */
   def barsForDate(day: LocalDate): ZIO[Client, Throwable, Seq[DailyBarRow]] =
     paginateBars(Map("date" -> day.toString), None, Seq.empty)
+
+  def topixHistory(from: LocalDate, to: LocalDate): ZIO[Client, Throwable, Seq[IndexBar]] = {
+    val dates = Map("from" -> from.toString, "to" -> to.toString)
+    def page(cursor: Option[String], acc: Vector[IndexBar]): ZIO[Client, Throwable, Vector[IndexBar]] = {
+      val url = buildUrl("/indices/bars/daily/topix", dates ++ cursor.map("pagination_key" -> _))
+      for {
+        response <- limiter.execute(JquantsHttp.get(url, apiKey))
+        body <- JquantsHttp.requireOk(response)
+        decoded <- ZIO.fromEither(body.fromJson[JquantsClient.TopixPage])
+          .mapError(err => new IllegalStateException(s"J-Quants TOPIX decode failed: $err"))
+        merged = acc ++ decoded.data.map(row => IndexBar(row.Date, row.O, row.H, row.L, row.C))
+        result <- decoded.pagination_key.filter(_.nonEmpty).fold(ZIO.succeed(merged))(next => page(Some(next), merged))
+      } yield result
+    }
+    page(None, Vector.empty)
+  }
 
   def instrumentInfo(code: String): ZIO[Client, Throwable, JquantsInstrumentInfo] =
     for {
@@ -99,6 +116,9 @@ final class JquantsClient(limiter: JquantsRateLimiter, apiKey: String) {
 }
 
 object JquantsClient {
+  private final case class TopixRow(Date: LocalDate, O: Double, H: Double, L: Double, C: Double) derives JsonDecoder
+  private final case class TopixPage(data: Seq[TopixRow], pagination_key: Option[String]) derives JsonDecoder
+
   private val fromDeps: ZLayer[JquantsRateLimiter, Nothing, JquantsClient] =
     ZLayer.fromFunction { (limiter: JquantsRateLimiter) =>
       val key = LocalConfig.get("jquants.api.key").getOrElse("unused")

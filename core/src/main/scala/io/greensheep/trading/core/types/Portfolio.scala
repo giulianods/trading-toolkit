@@ -1,12 +1,23 @@
 package io.greensheep.trading.core.types
 
 import zio.json.*
+import zio.json.ast.Json
 import java.time.Instant
+
+private object PortfolioJson {
+  // Keep the derived decoder for stored rows and supply API defaults when a field is omitted.
+  def withDefaults[A](derived: JsonCodec[A], defaults: (String, Json)*): JsonCodec[A] =
+    JsonCodec(derived.encoder, derived.decoder.orElse(JsonDecoder[Json.Obj].mapOrFail { obj =>
+      val missing = defaults.filterNot { case (name, _) => obj.get(name).isDefined }
+      derived.decoder.fromJsonAST(Json.Obj(obj.fields ++ missing))
+    }))
+}
 
 final case class PortfolioTrade(id: String, ticker: String, side: String, quantity: BigDecimal,
     price: BigDecimal, executedAt: Instant, fees: BigDecimal = 0, notes: String = "")
 object PortfolioTrade {
-  implicit val codec: JsonCodec[PortfolioTrade] = DeriveJsonCodec.gen[PortfolioTrade]
+  implicit val codec: JsonCodec[PortfolioTrade] = PortfolioJson.withDefaults(DeriveJsonCodec.gen[PortfolioTrade],
+    "fees" -> Json.Num(0), "notes" -> Json.Str(""))
 }
 
 final case class PortfolioOpening(initialCapital: BigDecimal, inceptionAt: Instant)
@@ -15,7 +26,9 @@ object PortfolioOpening { implicit val codec: JsonCodec[PortfolioOpening] = Deri
 final case class CashEntry(id: String, kind: String, amount: BigDecimal, executedAt: Instant, notes: String = "") {
   def signedAmount: BigDecimal = if (kind == "withdrawal" || kind == "fee") -amount else amount
 }
-object CashEntry { implicit val codec: JsonCodec[CashEntry] = DeriveJsonCodec.gen[CashEntry] }
+object CashEntry {
+  implicit val codec: JsonCodec[CashEntry] = PortfolioJson.withDefaults(DeriveJsonCodec.gen[CashEntry], "notes" -> Json.Str(""))
+}
 
 final case class PortfolioHistory(opening: Option[PortfolioOpening], trades: Vector[PortfolioTrade], cashEntries: Vector[CashEntry]) {
   def capital: BigDecimal = opening.fold(Portfolio.InitialCapital)(_.initialCapital)
@@ -27,7 +40,10 @@ final case class PortfolioHistory(opening: Option[PortfolioOpening], trades: Vec
 final case class HistoryEdit(expectedVersion: String, opening: Option[PortfolioOpening] = None,
     trades: Vector[PortfolioTrade] = Vector.empty, removeTradeIds: Vector[String] = Vector.empty,
     cashEntries: Vector[CashEntry] = Vector.empty, removeCashIds: Vector[String] = Vector.empty)
-object HistoryEdit { implicit val codec: JsonCodec[HistoryEdit] = DeriveJsonCodec.gen[HistoryEdit] }
+object HistoryEdit {
+  implicit val codec: JsonCodec[HistoryEdit] = PortfolioJson.withDefaults(DeriveJsonCodec.gen[HistoryEdit],
+    "trades" -> Json.Arr(), "removeTradeIds" -> Json.Arr(), "cashEntries" -> Json.Arr(), "removeCashIds" -> Json.Arr())
+}
 
 final case class Holding(ticker: String, quantity: BigDecimal, costBasis: BigDecimal)
 object Holding { implicit val codec: JsonCodec[Holding] = DeriveJsonCodec.gen[Holding] }

@@ -3,7 +3,7 @@ package io.greensheep.trading.service.services
 import io.github.zeal18.zio.mongodb.driver.MongoDatabase
 import io.greensheep.providers.massive.MassiveAsyncApi
 import io.greensheep.trading.core.screens.BreadthIndicators as MarketBreadth
-import io.greensheep.trading.core.types.{MarketDefinition, StockDescription}
+import io.greensheep.trading.core.types.{MarketIndex, MarketDefinition, StockDescription}
 import io.greensheep.trading.dataservice.{MongoDataRepo, StockUniverse}
 import zio.ZIO
 
@@ -29,7 +29,8 @@ object InitializationService {
             lastUpdateQuotes = LocalDate.now().minusMonths(23),
             lastUpdateFinancials = LocalDate.of(1970,1,1),
             timeZone = market.timeZone,
-            symbols = usCommonStocks)
+            symbols = usCommonStocks,
+            indexes = MarketIndex.forCountry(market.id.country))
           _ <- MongoDataRepo.saveStockUniverse(stockUniverse)
         } yield ()
       } else {
@@ -95,7 +96,8 @@ object InitializationService {
             lastUpdateQuotes = lastWritten.getOrElse(end),
             lastUpdateFinancials = LocalDate.of(1970,1,1),
             timeZone = market.timeZone,
-            symbols = usCommonStocks)
+            symbols = usCommonStocks,
+            indexes = MarketIndex.forCountry(market.id.country))
           _ <- MongoDataRepo.saveStockUniverse(stockUniverse)
         } yield ()
       } else {

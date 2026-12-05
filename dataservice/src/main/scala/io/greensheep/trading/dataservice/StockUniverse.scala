@@ -1,6 +1,7 @@
 package io.greensheep.trading.dataservice
 
 import io.github.zeal18.zio.mongodb.bson.annotations.BsonId
+import io.greensheep.trading.core.types.MarketIndex
 import org.bson.{BsonReader, BsonWriter}
 import org.bson.codecs.BsonCodec
 import zio.json.ast.Json
@@ -25,7 +26,8 @@ object StockUniverse {
           timeZone = obj.get("timeZone").flatMap(_.as[String].toOption).getOrElse("UTC"),
           symbols = obj.get("symbols").flatMap(_.as[Seq[String]].toOption).getOrElse(Seq.empty),
           lastUpdateSplits = obj.get("lastUpdateSplits").flatMap(_.as[LocalDate].toOption).getOrElse(LocalDate.of(1970,1,1)),
-          issuerByTicker = obj.get("issuerByTicker").flatMap(_.as[Map[String, String]].toOption)
+          issuerByTicker = obj.get("issuerByTicker").flatMap(_.as[Map[String, String]].toOption),
+          indexes = obj.get("indexes").flatMap(_.as[Seq[MarketIndex]].toOption).getOrElse(Seq.empty)
         )
       }
     )
@@ -41,7 +43,8 @@ case class StockUniverse(
                         timeZone: String,
                         symbols: Seq[String],
                         lastUpdateSplits: LocalDate = LocalDate.of(1970,1,1),
-                        issuerByTicker: Option[Map[String, String]] = None
+                        issuerByTicker: Option[Map[String, String]] = None,
+                        indexes: Seq[MarketIndex] = Seq.empty
                         ) {
 
 

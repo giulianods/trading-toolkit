@@ -1,8 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import Portfolio from './Portfolio';
-import { fetchPortfolio } from '../api';
+import { createPortfolio, fetchPortfolio, fetchPortfolios } from '../api';
 
-jest.mock('../api', () => ({ fetchPortfolio: jest.fn() }));
+jest.mock('../api', () => ({ createPortfolio: jest.fn(), fetchPortfolio: jest.fn(), fetchPortfolios: jest.fn() }));
+
+const defaultAccount = { id: 'default', name: 'Default portfolio' };
+beforeEach(() => {
+  fetchPortfolios.mockResolvedValue([defaultAccount]);
+});
 
 test('shows calculation help on demand and omits the opening balance panel', async () => {
   const market = { id: 'us-alpaca', country: 'us', provider: 'alpaca', label: 'US Alpaca' };
@@ -44,4 +49,36 @@ test('shows matched trades with expandable fills alongside the original activity
   expect(within(screen.getByRole('table', { name: 'Activity' })).getAllByRole('row')).toHaveLength(3);
   fireEvent.click(toggle);
   expect(within(table).queryByRole('table', { name: /ABC fills/ })).toBeNull();
+});
+
+test('switches between separate manager track records and selects a newly created portfolio', async () => {
+  const market = { id: 'ro-bvb', country: 'ro', provider: 'bvb', label: 'RO BVB' };
+  const trend = { id: 'trend', name: 'Trend manager', strategy: 'Momentum' };
+  const value = { id: 'value', name: 'Value manager' };
+  const snapshot = { currency: 'USD', initialCapital: 100000, cash: 100000, marketValue: 0,
+    totalPnl: 0, returnPercent: 0, realizedPnl: 0, unrealizedPnl: 0, positions: [], history: [], trades: [] };
+  let releaseTrend;
+  fetchPortfolios.mockResolvedValueOnce([defaultAccount, trend]).mockResolvedValueOnce([defaultAccount, trend, value]);
+  fetchPortfolio.mockImplementation((market, signal, portfolioId) => portfolioId === trend.id
+    ? new Promise(resolve => { releaseTrend = resolve; })
+    : Promise.resolve({ ...snapshot, equity: portfolioId === value.id ? 93000 : 100000,
+      positions: portfolioId === value.id ? [{ ticker: 'VALUE', quantity: 1 }] : [] }));
+  createPortfolio.mockResolvedValueOnce(value);
+  render(<Portfolio market={market} />);
+  const selector = screen.getByRole('combobox', { name: 'Manager portfolio' });
+  await screen.findByRole('option', { name: /Trend manager/ });
+  fireEvent.change(selector, { target: { value: trend.id } });
+  expect(screen.getByRole('status')).toHaveTextContent('Loading portfolio');
+  fireEvent.click(screen.getByRole('button', { name: 'New portfolio' }));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: value.name } });
+  fireEvent.change(screen.getByLabelText('Portfolio ID'), { target: { value: value.id } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create portfolio' }));
+  expect(await screen.findByText('VALUE')).toBeVisible();
+  expect(selector).toHaveValue(value.id);
+  expect(fetchPortfolio).toHaveBeenLastCalledWith(market, expect.any(AbortSignal), value.id);
+  releaseTrend({ ...snapshot, equity: 120000, positions: [{ ticker: 'TREND', quantity: 1 }] });
+  expect(screen.queryByText('TREND')).toBeNull();
+  fireEvent.change(selector, { target: { value: defaultAccount.id } });
+  expect(await screen.findByText(/^No open positions/)).toBeVisible();
+  expect(screen.queryByText('VALUE')).toBeNull();
 });

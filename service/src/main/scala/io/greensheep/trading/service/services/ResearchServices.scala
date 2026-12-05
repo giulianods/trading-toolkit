@@ -24,7 +24,8 @@ object ResearchServices {
       marketValue: BigDecimal, realizedPnl: BigDecimal, unrealizedPnl: BigDecimal, totalPnl: BigDecimal,
       returnPercent: Option[BigDecimal], positions: Seq[Position], trades: Seq[PortfolioTrade], history: Seq[EquityPoint],
       inceptionAt: Option[Instant], version: String, cashEntries: Seq[CashEntry], performance: PortfolioPerformance,
-      initialCapitalDecimal: String, tradeHistory: Seq[PortfolioTradeGroup] = Seq.empty)
+      initialCapitalDecimal: String, tradeHistory: Seq[PortfolioTradeGroup] = Seq.empty,
+      account: PortfolioAccount = PortfolioAccount.Default)
   object PortfolioView { implicit val codec: JsonCodec[PortfolioView] = DeriveJsonCodec.gen[PortfolioView] }
   final case class Conflict(message: String) extends Exception(message)
 
@@ -76,32 +77,46 @@ object ResearchServices {
     _ <- ResearchRepo.insertReport(row)
   } yield Response.json(reportView(row).toJson).status(Status.Created)
 
+  def portfolios: ZIO[MongoDatabase, Throwable, Response] =
+    PortfolioRepo.accounts.map(accounts => Response.json(accounts.toJson))
+
+  def createPortfolio(req: Request): ZIO[MongoDatabase, Throwable, Response] = for {
+    input <- readJson[PortfolioAccount](req)
+    result <- PortfolioRepo.register(input).mapError(portfolioError)
+    (account, created) = result
+  } yield Response.json(account.toJson).status(if (created) Status.Created else Status.Ok)
+
+  private def selectedLedger(req: Request): ZIO[MongoDatabase, Throwable, PortfolioRepo.Ledger] =
+    PortfolioRepo.ledger(req.url.queryParams.get("portfolioId").getOrElse(PortfolioAccount.Default.id))
+
+  private def portfolioError(error: Throwable): Throwable = error match {
+    case e: PortfolioRepo.Conflict => Conflict(e.message)
+    case e => e
+  }
+
   def addTrade(req: Request): ZIO[MongoDatabase, Throwable, Response] = for {
+    ledger <- selectedLedger(req)
     input <- readJson[PortfolioTrade](req)
     now <- Clock.instant
     _ <- ZIO.attempt(Portfolio.validate(input, now))
-    created <- PortfolioRepo.append(input).mapError {
-      case e: PortfolioRepo.Conflict => Conflict(e.message)
-      case e => e
-    }
+    created <- PortfolioRepo.append(input, ledger).mapError(portfolioError)
   } yield Response.json(input.toJson).status(if (created) Status.Created else Status.Ok)
 
   def editHistory(req: Request): ZIO[MongoDatabase, Throwable, Response] = for {
+    ledger <- selectedLedger(req)
     edit <- readJson[HistoryEdit](req)
-    version <- PortfolioRepo.edit(edit).mapError {
-      case e: PortfolioRepo.Conflict => Conflict(e.message)
-      case e => e
-    }
+    version <- PortfolioRepo.edit(edit, ledger).mapError(portfolioError)
   } yield Response.json(Map("version" -> version).toJson)
 
-  def portfolio(country: String): ZIO[MongoDatabase, Throwable, Response] = for {
-    snapshot <- PortfolioRepo.snapshot
+  def portfolio(country: String, req: Request): ZIO[MongoDatabase, Throwable, Response] = for {
+    ledger <- selectedLedger(req)
+    snapshot <- PortfolioRepo.snapshot(ledger)
     today <- Clock.instant.map(_.atZone(ZoneOffset.UTC).toLocalDate)
     quotes <- ZIO.foreach(snapshot.history.trades.map(_.ticker).distinct) { ticker =>
       MongoDataRepo.getPriceData(ticker).map(d => ticker -> d.quotes.filter(q => !q.day.isAfter(today)).sortBy(_.day.toEpochDay))
         .catchSome { case _: NoSuchElementException => ZIO.succeed(ticker -> Seq.empty[Quote]) }
     }.map(_.toMap)
     view <- ZIO.attempt(PortfolioValuation.value(country, snapshot.history, quotes, today, snapshot.version))
-  } yield Response.json(view.toJson)
+  } yield Response.json(view.copy(account = ledger.account).toJson)
 
 }

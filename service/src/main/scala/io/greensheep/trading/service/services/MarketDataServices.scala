@@ -7,7 +7,7 @@ import io.greensheep.providers.eodhd.EodhdClient
 import io.greensheep.providers.jquants.JquantsClient
 import io.greensheep.providers.massive.MassiveAsyncApi
 import io.greensheep.providers.xetra.XetraClient
-import io.greensheep.trading.core.types.{MarketDefinition, MarketId}
+import io.greensheep.trading.core.types.{MarketDefinition, MarketId, MarketIndex}
 import io.greensheep.trading.dataservice.{MarketStore, MongoDataRepo}
 import io.greensheep.trading.service.app.{AppHealth, CronJobs}
 import zio.*
@@ -75,12 +75,17 @@ final class MarketDataServices private (client: MongoClient, store: MarketStore,
       _ <- MongoDataRepo.ensureIndexes
       universe <- MongoDataRepo.getStockUniverse.map(Some(_)).catchSome { case _: NoSuchElementException => ZIO.none }
       _ <- ZIO.fromEither(MarketDataServices.validateStoredPrices(market, universe.map(_.dataSource)))
+      indexes = MarketIndex.forCountry(market.id.country)
+      _ <- MongoDataRepo.setUniverseIndexes(indexes).when(universe.exists(_.indexes != indexes))
       existing = universe.exists(_.symbols.nonEmpty)
       backfill = !skipInitialization || market.sources.prices == "alpaca" && !existing
       _ <- CronJobs.guarded(market.id.job("initialization"), initialize).forkDaemon.when(backfill)
       _ <- CronJobs.guarded(market.id.job("screens"), ScreenerServices.latestSessionScreenerTask)
         .forkDaemon.unless(backfill)
       _ <- (nativeCron *> CronJobs.startFinancialProfile(market, refreshFinancials(market))).unless(skipCron)
+      _ <- CronJobs.guarded(market.id.job("indexes"), IndexServices.refresh(market)).forkDaemon
+        .when(indexes.nonEmpty && (!skipInitialization || !skipCron))
+      _ <- CronJobs.startIndexProfile(market, IndexServices.refresh(market)).when(indexes.nonEmpty && !skipCron)
     } yield ()).provideSomeLayer[Environment](dbLayer)
   }
 }

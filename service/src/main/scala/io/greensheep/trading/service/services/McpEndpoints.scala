@@ -55,8 +55,10 @@ object McpEndpoints {
           val headers = parameters.filter(_.location == "header").flatMap(p => value(p).map(v => Header.Custom(p.name, v)))
           val body = parameters.find(_.location == "body").flatMap(p => values(p.name))
           val contentHeaders = if (body.isDefined) headers :+ Header.Custom("Content-Type", "application/json") else headers
-          Right(Request.get(url).copy(method = Method.fromString(method), headers = Headers(contentHeaders*),
-            body = body.fold(Body.empty)(json => Body.fromString(json.noSpaces))))
+          URL.decode(url).left.map(_ => "Invalid request URL").map { decoded =>
+            Request.get(decoded).copy(method = Method.fromString(method), headers = Headers(contentHeaders*),
+              body = body.fold(Body.empty)(json => Body.fromString(json.noSpaces)))
+          }
         }
       }
     }

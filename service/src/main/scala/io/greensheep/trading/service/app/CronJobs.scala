@@ -70,6 +70,9 @@ object CronJobs {
   def startPriceProfile[R](market: MarketDefinition, refresh: ZIO[R, Throwable, Unit]): URIO[R & AppHealth, Unit] =
     AppHealth.markCronStarted *> supervised(market.id.job("quotes"), market.cron.quotes, refresh, ZoneId.of(market.timeZone))
 
+  def startIndexProfile[R](market: MarketDefinition, refresh: ZIO[R, Throwable, Unit]): URIO[R & AppHealth, Unit] =
+    supervised(market.id.job("indexes"), market.cron.quotes, refresh, ZoneId.of(market.timeZone))
+
   def startFinancialProfile[R](market: MarketDefinition, refresh: ZIO[R, Throwable, Unit]): URIO[R & AppHealth, Unit] =
     if (market.sources.financials != "finnhub") ZIO.unit
     else AppHealth.markCronStarted *> supervised(market.id.job("financials"),

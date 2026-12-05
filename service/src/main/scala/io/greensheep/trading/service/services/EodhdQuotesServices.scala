@@ -2,7 +2,7 @@ package io.greensheep.trading.service.services
 
 import io.github.zeal18.zio.mongodb.driver.MongoDatabase
 import io.greensheep.providers.eodhd.{EodhdClient, EodhdIssuers}
-import io.greensheep.trading.core.types.{MarketDefinition, StockDescription}
+import io.greensheep.trading.core.types.{MarketIndex, MarketDefinition, StockDescription}
 import io.greensheep.trading.dataservice.{MongoDataRepo, StockUniverse}
 import zio.*
 import zio.http.Client
@@ -42,7 +42,8 @@ object EodhdQuotesServices {
       symbols = withQuotes.map(_._1.ticker)
       _ <- MongoDataRepo.saveStockUniverse(
         StockUniverse("stock-universe", "stock-universe", market.dataSource, last, epoch, market.timeZone, symbols,
-          issuerByTicker = Some(EodhdIssuers.byTicker(withQuotes.map(_._1))))
+          issuerByTicker = Some(EodhdIssuers.byTicker(withQuotes.map(_._1))),
+          indexes = MarketIndex.forCountry(market.id.country))
       )
       _ <- ZIO.logInfo(s"EODHD refreshed ${symbols.size} Canadian listings through $last")
       _ <- ScreenerServices.latestSessionScreenerTask

@@ -31,8 +31,8 @@ final class BvbClient(limiter: BvbRateLimiter) {
         .when(aero.isEmpty)
     } yield instruments
 
-  def history(symbol: String, from: LocalDate, to: LocalDate): ZIO[Client, Throwable, Seq[BvbBar]] = {
-    val raw = BvbHistoryRequest.buildUrl(symbol, from, to)
+  def history(symbol: String, from: LocalDate, to: LocalDate, adjusted: Boolean = true): ZIO[Client, Throwable, Seq[BvbBar]] = {
+    val raw = BvbHistoryRequest.buildUrl(symbol, from, to, adjusted = adjusted)
     for {
       url <- decode(raw)
       response <- limiter.execute(BvbHttp.get(url))

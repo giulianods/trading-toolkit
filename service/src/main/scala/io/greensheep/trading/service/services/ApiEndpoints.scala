@@ -250,9 +250,17 @@ object ApiEndpoints {
         Handler.fromFunctionZIO[(String, String, String, Request)] { case (country, provider, id, _) =>
           withMarket(store, country, provider)(ResearchServices.report(id))
         },
-      (Method.GET / "markets" / string("country") / string("provider") / "portfolio") ->
+      (Method.GET / "markets" / string("country") / string("provider") / "portfolios") ->
         Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, _) =>
-          withMarket(store, country, provider)(ResearchServices.portfolio(country.toLowerCase))
+          withMarket(store, country, provider)(ResearchServices.portfolios)
+        },
+      (Method.POST / "markets" / string("country") / string("provider") / "portfolios") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
+          withMarket(store, country, provider)(ResearchServices.createPortfolio(req))
+        },
+      (Method.GET / "markets" / string("country") / string("provider") / "portfolio") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
+          withMarket(store, country, provider)(ResearchServices.portfolio(country.toLowerCase, req))
         },
       (Method.POST / "markets" / string("country") / string("provider") / "portfolio" / "history") ->
         Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
@@ -279,6 +287,16 @@ object ApiEndpoints {
           withMarket(store, country, provider)(
             MongoDataRepo.latestQuoteDate.map(day => Response.json(s"""{"latestQuoteDate":${day.toJson}}"""))
           )
+        },
+      (Method.GET / "markets" / string("country") / string("provider") / "indexes") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, _) =>
+          withMarket(store, country, provider)(IndexServices.catalog(MarketId.fromPath(country, provider).country)
+            .map(indexes => Response.json(indexes.toJson)))
+        },
+      (Method.GET / "markets" / string("country") / string("provider") / "indexes" / "history") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
+          withMarket(store, country, provider)(IndexServices.history(MarketId.fromPath(country, provider).country,
+            req.url.queryParams.get("name").getOrElse("")).map(value => Response.json(value.toJson)))
         },
       (Method.GET / "markets" / string("country") / string("provider") / "quotes" / string("ticker")) ->
         Handler.fromFunctionZIO[(String, String, String, Request)] { case (country, provider, ticker, req) =>

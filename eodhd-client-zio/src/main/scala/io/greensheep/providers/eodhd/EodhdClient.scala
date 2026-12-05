@@ -1,6 +1,6 @@
 package io.greensheep.providers.eodhd
 
-import io.greensheep.trading.core.types.Quote
+import io.greensheep.trading.core.types.{IndexBar, Quote}
 import io.greensheep.trading.core.utils.{HttpStatusException, LocalConfig, TransientRetry}
 import zio.*
 import zio.http.{Client, QueryParams, Request, URL}
@@ -33,6 +33,17 @@ final class EodhdClient private (requestGate: Semaphore) {
         }
       }
   }
+
+  def indexHistory(ticker: String, from: LocalDate, to: LocalDate): ZIO[Client, Throwable, Seq[IndexBar]] =
+    get[Seq[Bar]]("eod", ticker, "from" -> from.toString, "to" -> to.toString, "period" -> "d")
+      .map(_.flatMap { row =>
+        for {
+          open <- row.open
+          high <- row.high
+          low <- row.low
+          close <- row.close
+        } yield IndexBar(row.date, open, high, low, close)
+      })
 
   private def get[A: JsonDecoder](endpoint: String, symbol: String, params: (String, String)*)
       : ZIO[Client, Throwable, A] = {

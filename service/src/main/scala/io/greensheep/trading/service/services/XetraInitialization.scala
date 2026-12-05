@@ -3,7 +3,7 @@ package io.greensheep.trading.service.services
 import io.github.zeal18.zio.mongodb.driver.MongoDatabase
 import io.greensheep.providers.xetra.XetraClient
 import io.greensheep.trading.core.screens.BreadthIndicators as MarketBreadth
-import io.greensheep.trading.core.types.MarketDefinition
+import io.greensheep.trading.core.types.{MarketIndex, MarketDefinition}
 import io.greensheep.trading.dataservice.{MongoDataRepo, StockUniverse, XetraBridge}
 import zio.*
 import zio.http.Client
@@ -40,7 +40,8 @@ object XetraInitialization {
             lastUpdateQuotes = LocalDate.now().minusMonths(23),
             lastUpdateFinancials = LocalDate.of(1970, 1, 1),
             timeZone = market.timeZone,
-            symbols = symbols
+            symbols = symbols,
+            indexes = MarketIndex.forCountry(market.id.country)
           )
         )
       } else {
