@@ -27,6 +27,28 @@ object PortfolioBucketIntegrationSpec extends ZIOSpecDefault {
     .find().sort(Sort.Asc("_id")).run.toZIOStream().runCollect)
 
   def spec = suite("Transactional portfolio buckets")(
+    test("historical edits cross bucket boundaries and concurrent corrections share a version fence") {
+      isolated { for {
+        start <- PortfolioRepo.snapshot
+        original = (1 to 501).map(fill(_)).toVector
+        v1 <- PortfolioRepo.edit(HistoryEdit(start.version, trades = original))
+        before <- buckets
+        early = fill(0).copy(executedAt = original.head.executedAt.minusSeconds(1))
+        v2 <- PortfolioRepo.edit(HistoryEdit(v1, trades = Vector(early), removeTradeIds = Vector("fill-501")))
+        v3 <- PortfolioRepo.edit(HistoryEdit(v2, trades = Vector(early)))
+        changed <- ZIO.foreachPar(Vector("first", "second")) { notes =>
+          PortfolioRepo.edit(HistoryEdit(v2, trades = Vector(early.copy(notes = notes)))).either
+        }
+        saved <- PortfolioRepo.snapshot
+        _ <- PortfolioRepo.edit(HistoryEdit(saved.version, removeTradeIds = Vector(early.id)))
+        after <- buckets
+        _ <- PortfolioRepo.append(fill(502))
+        rows <- PortfolioRepo.trades
+      } yield assertTrue(v3 == v2, before.map(_.trades.size).toVector == Vector(500, 1),
+        changed.count(_.isRight) == 1, changed.count(_.left.toOption.exists(_.isInstanceOf[PortfolioRepo.Conflict])) == 1,
+        saved.history.trades.tail == original.init, after.size == 1, !after.head.closed,
+        rows == (original.init :+ fill(502))) }
+    },
     test("500 count rollover, immutable closed buckets, global IDs and exact checkpoint") {
       isolated { for {
         _ <- PortfolioRepo.migrate

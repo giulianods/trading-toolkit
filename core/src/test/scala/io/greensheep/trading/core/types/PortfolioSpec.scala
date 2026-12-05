@@ -9,6 +9,22 @@ object PortfolioSpec extends ZIOSpecDefault {
   private def buy(id: String, quantity: BigDecimal, price: BigDecimal, fees: BigDecimal = 0) =
     PortfolioTrade(id, "ABC", "buy", quantity, price, now, fees)
   override def spec = suite("Paper portfolio accounting")(
+    test("historical opening and cash entry edits validate dates, precision, IDs and funding") {
+      val blank = PortfolioHistory(None, Vector.empty, Vector.empty)
+      val opening = PortfolioOpening(10, now)
+      val entry = CashEntry("div", "income", BigDecimal("1.25"), now)
+      val edit = HistoryEdit("test", Some(opening), cashEntries = Vector(entry, entry.copy(id = "charge", kind = "fee", amount = 1)))
+      val data = Portfolio.edited(blank, edit, now)
+      val ledger = data.events.foldLeft(PortfolioLedger(data.capital, 0, Vector.empty))(Portfolio.applyEvent)
+      val invalid = Vector(edit.copy(opening = Some(opening.copy(initialCapital = -1))),
+        edit.copy(opening = Some(opening.copy(inceptionAt = now.plusSeconds(1)))),
+        edit.copy(trades = Vector(buy("old", 1, 1).copy(executedAt = now.minusSeconds(1)))),
+        edit.copy(cashEntries = Vector(entry.copy(amount = BigDecimal("0.000000001")))),
+        edit.copy(cashEntries = Vector(entry.copy(kind = "unknown"))), edit.copy(cashEntries = Vector(entry, entry)),
+        edit.copy(removeCashIds = Vector(entry.id)))
+      assertTrue(ledger.cash == BigDecimal("10.25"), ledger.realizedPnl == BigDecimal("0.25"),
+        invalid.forall(e => Try(Portfolio.edited(blank, e, now)).isFailure))
+    },
     test("starts with exactly 100000 cash") {
       assertTrue(Portfolio.replay(Seq.empty) == PortfolioLedger(100000, 0, Vector.empty))
     },

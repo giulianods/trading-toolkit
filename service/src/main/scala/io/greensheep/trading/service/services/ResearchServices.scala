@@ -1,7 +1,7 @@
 package io.greensheep.trading.service.services
 
 import io.github.zeal18.zio.mongodb.driver.MongoDatabase
-import io.greensheep.trading.core.types.{Portfolio, PortfolioTrade, Quote}
+import io.greensheep.trading.core.types.*
 import io.greensheep.trading.dataservice.{MongoDataRepo, ResearchRepo, PortfolioRepo}
 import zio.*
 import zio.http.*
@@ -22,7 +22,9 @@ object ResearchServices {
   object EquityPoint { implicit val codec: JsonCodec[EquityPoint] = DeriveJsonCodec.gen[EquityPoint] }
   final case class PortfolioView(currency: String, initialCapital: BigDecimal, cash: BigDecimal, equity: BigDecimal,
       marketValue: BigDecimal, realizedPnl: BigDecimal, unrealizedPnl: BigDecimal, totalPnl: BigDecimal,
-      returnPercent: BigDecimal, positions: Seq[Position], trades: Seq[PortfolioTrade], history: Seq[EquityPoint])
+      returnPercent: Option[BigDecimal], positions: Seq[Position], trades: Seq[PortfolioTrade], history: Seq[EquityPoint],
+      inceptionAt: Option[Instant], version: String, cashEntries: Seq[CashEntry], performance: PortfolioPerformance,
+      initialCapitalDecimal: String)
   object PortfolioView { implicit val codec: JsonCodec[PortfolioView] = DeriveJsonCodec.gen[PortfolioView] }
   final case class Conflict(message: String) extends Exception(message)
 
@@ -84,51 +86,22 @@ object ResearchServices {
     }
   } yield Response.json(input.toJson).status(if (created) Status.Created else Status.Ok)
 
+  def editHistory(req: Request): ZIO[MongoDatabase, Throwable, Response] = for {
+    edit <- readJson[HistoryEdit](req)
+    version <- PortfolioRepo.edit(edit).mapError {
+      case e: PortfolioRepo.Conflict => Conflict(e.message)
+      case e => e
+    }
+  } yield Response.json(Map("version" -> version).toJson)
+
   def portfolio(country: String): ZIO[MongoDatabase, Throwable, Response] = for {
-    trades <- PortfolioRepo.trades
+    snapshot <- PortfolioRepo.snapshot
     today <- Clock.instant.map(_.atZone(ZoneOffset.UTC).toLocalDate)
-    quotes <- ZIO.foreach(trades.map(_.ticker).distinct) { ticker =>
+    quotes <- ZIO.foreach(snapshot.history.trades.map(_.ticker).distinct) { ticker =>
       MongoDataRepo.getPriceData(ticker).map(d => ticker -> d.quotes.filter(q => !q.day.isAfter(today)).sortBy(_.day.toEpochDay))
         .catchSome { case _: NoSuchElementException => ZIO.succeed(ticker -> Seq.empty[Quote]) }
     }.map(_.toMap)
-    view <- ZIO.attempt(valuePortfolio(country, trades, quotes, today))
+    view <- ZIO.attempt(PortfolioValuation.value(country, snapshot.history, quotes, today, snapshot.version))
   } yield Response.json(view.toJson)
 
-  private[services] def valuePortfolio(country: String, trades: Vector[PortfolioTrade], quotes: Map[String, Seq[Quote]], today: LocalDate): PortfolioView = {
-    def positionsAt(included: Seq[PortfolioTrade], day: LocalDate): Seq[Position] = {
-      val ledger = Portfolio.replay(included)
-      ledger.holdings.map { h =>
-        val lastTrade = included.reverseIterator.find(_.ticker == h.ticker).get
-        val tradeDay = lastTrade.executedAt.atZone(ZoneOffset.UTC).toLocalDate
-        val quote = quotes.getOrElse(h.ticker, Seq.empty).filter(q => !q.day.isAfter(day) && !q.day.isBefore(tradeDay) && q.c > 0 && q.c.isFinite).lastOption
-        val price = quote.map(q => BigDecimal(q.c)).getOrElse(lastTrade.price)
-        val value = price * h.quantity
-        Position(h.ticker, h.quantity, h.costBasis / h.quantity, h.costBasis, price, quote.map(_.day.toString),
-          if (quote.isDefined) "close" else "last_fill", value, value - h.costBasis)
-      }
-    }
-    val ledger = Portfolio.replay(trades)
-    val positions = positionsAt(trades, today)
-    val marketValue = positions.map(_.marketValue).sum
-    val equity = ledger.cash + marketValue
-    val firstDay = trades.headOption.map(_.executedAt.atZone(ZoneOffset.UTC).toLocalDate)
-    val days = firstDay.toSeq.flatMap { first =>
-      (quotes.values.flatten.map(_.day).filter(d => !d.isBefore(first)) ++
-        trades.map(_.executedAt.atZone(ZoneOffset.UTC).toLocalDate) ++ Seq(today)).toSeq.distinct.sortBy(_.toEpochDay)
-    }
-    val history = firstDay.toSeq.map(d => EquityPoint(d.minusDays(1).toString, Portfolio.InitialCapital)) ++ days.map { day =>
-      val included = trades.filter(t => !t.executedAt.atZone(ZoneOffset.UTC).toLocalDate.isAfter(day))
-      EquityPoint(day.toString, Portfolio.replay(included).cash + positionsAt(included, day).map(_.marketValue).sum)
-    }
-    val currency = country match {
-      case "ro" => "RON"
-      case "ca" => "CAD"
-      case "de" => "EUR"
-      case "jp" => "JPY"
-      case _    => "USD"
-    }
-    PortfolioView(currency, Portfolio.InitialCapital,
-      ledger.cash, equity, marketValue, ledger.realizedPnl, positions.map(_.unrealizedPnl).sum,
-      equity - Portfolio.InitialCapital, (equity / Portfolio.InitialCapital - 1) * 100, positions, trades.reverse, history)
-  }
 }

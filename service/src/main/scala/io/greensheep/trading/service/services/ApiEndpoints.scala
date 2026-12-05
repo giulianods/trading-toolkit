@@ -254,6 +254,10 @@ object ApiEndpoints {
         Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, _) =>
           withMarket(store, country, provider)(ResearchServices.portfolio(country.toLowerCase))
         },
+      (Method.POST / "markets" / string("country") / string("provider") / "portfolio" / "history") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
+          withMarket(store, country, provider)(ResearchServices.editHistory(req))
+        },
       (Method.POST / "markets" / string("country") / string("provider") / "portfolio" / "trades") ->
         Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
           withMarket(store, country, provider)(ResearchServices.addTrade(req))

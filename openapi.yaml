@@ -104,14 +104,14 @@ paths:
       - $ref: '#/components/parameters/ProviderParam'
     get:
       tags: [Portfolio]
-      summary: Read paper portfolio balances, positions, equity history and trade activity
+      summary: Read portfolio balances, holdings, history, performance statistics and edit version
       description: |
-        Each market profile starts with 100000 in local currency (RON for Romania,
+        Opening capital defaults to 100000 in local currency (RON for Romania,
         USD for US, CAD for Canada, EUR for Germany, JPY for Japan). Cash-only, long-only, average cost accounting.
         Positions use the latest stored close on or after their last fill date,
         falling back to the last fill price with priceSource=last_fill and null quoteDate.
         History uses only fills and closes on or before each UTC date, including an
-        initial-capital point before the first fill. No broker orders are submitted.
+        opening date when set. Historical edits and later appends share one ledger.
       responses:
         '200':
           description: Portfolio snapshot
@@ -150,6 +150,53 @@ paths:
               schema: {$ref: '#/components/schemas/PortfolioTrade'}
         '400': {$ref: '#/components/responses/BadRequestText'}
         '409': {description: Conflicting trade id or concurrent update; retry with the same id}
+  /markets/{country}/{provider}/portfolio/history:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+    post:
+      operationId: edit_portfolio_history
+      tags: [Portfolio]
+      summary: Reconstruct or correct brokerage statement history and opening capital
+      description: |
+        Read the market portfolio first and pass its version as expectedVersion. Supply only changed entries.
+        Set opening to the cash balance and timestamp at inception. Upsert fills or cash entries by stable
+        statement ID, or remove IDs. Times may be backdated. At equal times cash entries precede fills,
+        existing entries retain their order, and new entries follow request order. All changes replay
+        together and commit atomically. Read the portfolio again to reconcile holdings, cash and performance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion]
+              properties:
+                expectedVersion: {type: string}
+                opening:
+                  type: object
+                  additionalProperties: false
+                  required: [initialCapital, inceptionAt]
+                  properties:
+                    initialCapital: {type: number, minimum: 0, maximum: 1000000000000000000}
+                    inceptionAt: {type: string, format: date-time}
+                trades: {type: array, items: {$ref: '#/components/schemas/PortfolioTrade'}}
+                removeTradeIds: {type: array, items: {type: string}}
+                cashEntries: {type: array, items: {$ref: '#/components/schemas/PortfolioCashEntry'}}
+                removeCashIds: {type: array, items: {type: string}}
+      responses:
+        '200':
+          description: Edit committed or already matches the ledger
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: {type: string}
+        '400': {$ref: '#/components/responses/BadRequestText'}
+        '409': {description: Stale version. Read current history and reconcile before retrying.}
   /mcp:
     post:
       tags: [MCP]
@@ -886,6 +933,29 @@ components:
         executedAt: {type: string, format: date-time}
         fees: {type: number, minimum: 0, maximum: 100000, default: 0}
         notes: {type: string, maxLength: 4000, default: ''}
+    PortfolioCashEntry:
+      type: object
+      additionalProperties: false
+      required: [id, kind, amount, executedAt]
+      properties:
+        id: {type: string, pattern: '^[A-Za-z0-9_-]{1,100}$'}
+        kind: {type: string, enum: [deposit, withdrawal, income, fee]}
+        amount: {type: number, minimum: 0, exclusiveMinimum: true, maximum: 1000000000000000000}
+        executedAt: {type: string, format: date-time}
+        notes: {type: string, maxLength: 4000, default: ''}
+    PortfolioPerformance:
+      type: object
+      description: Calendar-day returns use carried marks, opening-of-day deposits and end-of-day withdrawals. Sharpe uses a zero risk-free rate and sample deviation, annualized with 365.25 days. Undefined ratios are omitted.
+      properties:
+        sharpeRatio: {type: number}
+        annualizedVolatilityPercent: {type: number}
+        maxDrawdownPercent: {type: number, description: Largest percentage decline from a prior peak in cumulative flow-adjusted performance}
+        winningExits: {type: integer}
+        losingExits: {type: integer}
+        flatExits: {type: integer}
+        winRatePercent: {type: number, description: Winning sales divided by all sales including breakeven}
+        winLossRatio: {type: number, description: Count of winning sales divided by losing sales}
+        profitFactor: {type: number, description: Gross realized sale profits divided by absolute gross sale losses after fees}
     PortfolioPosition:
       type: object
       properties:
@@ -903,13 +973,18 @@ components:
       properties:
         currency: {type: string, enum: [RON, USD, CAD, EUR, JPY]}
         initialCapital: {type: number}
+        initialCapitalDecimal: {type: string, description: Exact opening balance for decimal-preserving editors}
         cash: {type: number}
         equity: {type: number}
         marketValue: {type: number}
         realizedPnl: {type: number}
         unrealizedPnl: {type: number}
         totalPnl: {type: number}
-        returnPercent: {type: number}
+        returnPercent: {type: number, description: Compounded daily flow-adjusted return in percent when defined}
+        version: {type: string}
+        inceptionAt: {type: string, format: date-time}
+        cashEntries: {type: array, items: {$ref: '#/components/schemas/PortfolioCashEntry'}}
+        performance: {$ref: '#/components/schemas/PortfolioPerformance'}
         positions:
           type: array
           items: {$ref: '#/components/schemas/PortfolioPosition'}

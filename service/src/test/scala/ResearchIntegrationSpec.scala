@@ -1,7 +1,7 @@
 package io.greensheep.trading.service.services
 
 import io.github.zeal18.zio.mongodb.driver.MongoClient
-import io.greensheep.trading.core.types.{MarketId, Markets, PortfolioTrade, Quote}
+import io.greensheep.trading.core.types.{CashEntry, HistoryEdit, MarketId, Markets, PortfolioOpening, PortfolioTrade, Quote}
 import io.greensheep.trading.dataservice.{MarketStore, MongoDataRepo}
 import io.greensheep.trading.service.app.AppHealth
 import zio.*
@@ -20,6 +20,56 @@ object ResearchIntegrationSpec extends ZIOSpecDefault {
     .flatMap(s => ZIO.fromEither(s.fromJson[A]).mapError(e => new RuntimeException(s"${response.status}: $e")))
 
   override def spec = suite("Reports and portfolio persistence")(
+    test("agent reconstructs a statement, corrects and removes old fills, and continues from the rebuilt balance") {
+      ZIO.scoped {
+        for {
+          mongo <- ZIO.service[MongoClient]
+          http <- ZIO.service[Client]
+          provider = "statement-" + UUID.randomUUID.toString
+          market = Markets.UsMassive.copy(id = MarketId("us", provider))
+          store = new MarketStore(mongo, Seq(market))
+          _ <- ZIO.acquireRelease(ZIO.succeed(store.database(market)))(_.drop().orDie)
+          rest = ApiEndpoints.routes(store, http).toHttpApp
+          mcp = McpEndpoints.routes(rest).toHttpApp
+          path = s"/markets/us/$provider/portfolio"
+          read = rest.runZIO(Request.get(path)).flatMap(decode[ResearchServices.PortfolioView])
+          start = Instant.parse("2025-01-01T10:00:00Z")
+          late = PortfolioTrade("late", "XYZ", "buy", 2, 10, start.plusSeconds(86400))
+          _ <- rest.runZIO(post(s"$path/trades", late.toJson))
+          before <- read
+          early = late.copy(id = "early", price = 8, executedAt = start)
+          sale = late.copy(id = "sale", side = "sell", quantity = 1, price = 15, fees = 1, executedAt = late.executedAt.plusSeconds(60))
+          input = HistoryEdit(before.version, Some(PortfolioOpening(30, start)), Vector(sale, early),
+            cashEntries = Vector(CashEntry("wire", "deposit", 20, start)))
+          rpc = s"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit_portfolio_history","arguments":{"country":"us","provider":"$provider","body":${input.toJson}}}}"""
+          tool <- mcp.runZIO(post("/mcp", rpc).copy(headers = Headers(Header.Custom("Content-Type","application/json"),
+            Header.Custom("Accept","application/json, text/event-stream")))).flatMap(_.body.asString)
+          imported <- read
+          edit = (e: HistoryEdit) => rest.runZIO(post(s"$path/history", e.toJson))
+          stale <- edit(input)
+          _ <- edit(HistoryEdit(imported.version, trades = Vector(early.copy(price = 9))))
+          corrected <- read
+          duplicate <- rest.runZIO(post(s"$path/trades", early.copy(price = 9).toJson))
+          original <- rest.runZIO(post(s"$path/trades", early.toJson))
+          _ <- edit(HistoryEdit(corrected.version, removeTradeIds = Vector(early.id)))
+          removed <- read
+          retry <- rest.runZIO(post(s"$path/trades", early.toJson))
+          invalid <- edit(HistoryEdit(removed.version, removeTradeIds = Vector(late.id), removeCashIds = Vector("wire")))
+          inception <- edit(HistoryEdit(removed.version, opening = Some(PortfolioOpening(30, sale.executedAt))))
+          afterFailure <- read
+          continued <- rest.runZIO(post(s"$path/trades", sale.copy(id = "final", price = 20).toJson))
+          finalView <- read
+        } yield assertTrue(tool.contains("\"isError\":false"), stale.status == Status.Conflict,
+          imported.inceptionAt.contains(start), imported.initialCapital == 30, imported.cash == 28, imported.equity == 73,
+          imported.positions.head.quantity == 3, imported.positions.head.costBasis == 27, imported.realizedPnl == 5,
+          imported.totalPnl == 23, imported.trades.map(_.id) == Seq("sale", "late", "early"), imported.cashEntries.size == 1,
+          corrected.cash == 26, corrected.positions.head.costBasis == BigDecimal("28.5"),
+          duplicate.status == Status.Ok, original.status == Status.Conflict, retry.status == Status.Conflict,
+          removed.cash == 44, removed.positions.head.quantity == 1, afterFailure == removed,
+          invalid.status == Status.BadRequest, inception.status == Status.BadRequest, continued.status == Status.Created,
+          finalView.positions.isEmpty, finalView.cash == 63, finalView.performance.winningExits == 2)
+      }.provide(MongoClient.live(mongoUrl), Client.default, AppHealth.layer)
+    },
     test("REST/MCP writes persist, isolate markets, reject invalid fills and safely retry concurrent updates") {
       ZIO.scoped {
         for {

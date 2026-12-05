@@ -193,6 +193,13 @@ button:focus-visible, select:focus-visible { outline: 2px solid #34d399; outline
 .trade-side-buy { color: #34d399; background: #34d39915; }
 .trade-side-sell { color: #fb7185; background: #fb718515; }
 .portfolio-note { line-height: 1.6; }
+.performance-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 20px; margin: 0; padding: 4px 24px 16px; }
+.performance-metrics dt, .opening-form label { color: #a7b3c4; font-size: 12px; }
+.performance-metrics dd { margin: 6px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; }
+.performance-detail { margin: 0 24px 16px; line-height: 1.5; }
+.opening-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 0 24px 20px; }
+.opening-form input { display: block; margin-top: 6px; background: #101621; color: #e2e8f0; border: 1px solid #465267; border-radius: 5px; padding: 8px; }
+.opening-form [role=alert] { width: 100%; color: #fca5a5; }
 @media (max-width: 1000px) { .portfolio-summary { grid-template-columns: repeat(2, 1fr); } .equity-summary { grid-column: 1 / -1; } .reports-layout { grid-template-columns: 220px minmax(0, 1fr); gap: 16px; } }
 @media (max-width: 650px) { .reports-layout { grid-template-columns: 1fr; } .report-list { max-height: 260px; overflow-y: auto; } .section-title { align-items: flex-start; } .section-title h1 { font-size: 26px; } .secondary-button { font-size: 11px; } .portfolio-summary { gap: 20px; } .portfolio-summary strong { font-size: 18px; } }
 @media (prefers-reduced-motion: reduce) { .section-menu { animation: none; } }

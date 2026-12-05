@@ -11,14 +11,14 @@ files, and keeps the report's `asOf` date separate from its publication time.
 Agent tabs appear after each agent's first publication in the selected market.
 Use **All reports** to browse across agents and read earlier unattributed reports.
 Raw HTML is rendered as text. **Portfolio** shows account equity, cash/buying
-power, an equity curve, open positions, realized/unrealized P/L, and recorded fills.
+power, an equity curve, open positions, realized/unrealized P/L, statement activity and performance statistics.
 The market selector applies to all three sections.
 
 Reports and paper ledgers live in each market profile's MongoDB database, so US
-Massive and US Alpaca remain separate. Each portfolio starts with **100,000**:
+Massive and US Alpaca remain separate. Each portfolio defaults to **100,000** until you set its opening balance and inception time in Portfolio or through the agent. Account currencies are
 RON for Romania, USD for US profiles, CAD for Canada, EUR for Germany, and JPY for Japan. Fills use the account
 currency with no currency conversion. The account is cash-only and long-only;
-it records completed paper trades and does not submit broker orders. Average
+it records executed trades from statements or a paper account. Average
 cost includes buy fees; sell fees reduce realized P/L. Corporate actions and
 dividends are not applied automatically.
 
@@ -31,6 +31,7 @@ Agents can use REST or the equivalent MCP tools:
 | POST | `/markets/{country}/{provider}/reports` | Publish `{title, markdown, asOf, agentName}`; returns 201 with generated ID/publication time |
 | GET | `/markets/{country}/{provider}/reports/{id}` | Read one report |
 | GET | `/markets/{country}/{provider}/portfolio` | Balances, positions, daily equity history, newest-first fills |
+| POST | `/markets/{country}/{provider}/portfolio/history` | Set opening capital, backfill, correct or remove trades and cash entries in a single edit |
 | POST | `/markets/{country}/{provider}/portfolio/trades` | Record `{id, ticker, side, quantity, price, executedAt, fees?, notes?}` |
 
 POST bodies use `Content-Type: application/json`. Include the same `agentName`
@@ -43,7 +44,7 @@ conflicting details for that ID return 409. Insufficient cash/shares, future fil
 or invalid values return 400. A concurrent-update 409 can be retried with the same
 ID. Quantities, prices and fees support at most eight decimal places. Trades are
 stored in ordered buckets capped at 500 fills or 4 MiB of encoded BSON, whichever
-comes first. Closed buckets are immutable. A transactional balance checkpoint
+comes first. Ordinary appends leave closed buckets intact. Historical edits update affected buckets and trade receipts together. A transactional balance checkpoint
 avoids replaying history on every append; unique trade receipts preserve retry
 safety across buckets. The old 20,000-fill storage cap is removed, but the current
 portfolio endpoint still loads full history and is not an unbounded-scale API.
@@ -56,6 +57,34 @@ marked `priceSource: last_fill`. History uses only fills and prices through each
 UTC date. Refresh the section to see subsequent agent updates. Report writing and
 portfolio decisions are performed by your external agent; the toolkit provides
 storage, validation and display, and does not schedule an LLM itself.
+
+### Reconstructing a brokerage statement
+
+Give the agent the opening balance, inception timestamp and statements covering the period from inception. If the first available statement already shows existing positions, supply the preceding fills and their cost basis so that partial sales and realized P/L can be reconstructed. Use a market profile whose currency and instrument universe match the statement.
+
+1. Read the selected market with `get_markets_country_provider_portfolio`. Compare its existing fills and cash activity with the statement.
+2. Call `edit_portfolio_history` with that market, its current `version` as `body.expectedVersion`, and the changes. Use stable IDs from the broker for each execution and cash movement. Enter a dividend or interest credit as `income`, a standalone charge as `fee`, and transfers as `deposit` or `withdrawal`. Enter fill commissions in the fill's `fees` field.
+3. Read the portfolio again. Reconcile share quantities, cash, commissions and realized P/L against the statement, allowing for the broker's cost-basis method. The market value uses the toolkit's stored closes. For a correction, send the same ID with its complete corrected record. To delete a duplicate, send its ID in `removeTradeIds` or `removeCashIds`.
+
+For example, this tool call opens an account with $5,000 and records a purchase from the first statement. It leaves $3,999 cash and 10 shares with a $1,001 cost basis.
+
+```json
+{
+  "country": "us",
+  "provider": "alpaca",
+  "body": {
+    "expectedVersion": "0-0",
+    "opening": {"initialCapital": 5000, "inceptionAt": "2025-01-02T09:00:00Z"},
+    "trades": [
+      {"id": "broker-184", "ticker": "AAPL", "side": "buy", "quantity": 10, "price": 100, "fees": 1, "executedAt": "2025-01-03T15:00:00Z"}
+    ]
+  }
+}
+```
+
+Omitted records are preserved. The service sorts events by execution time. For identical timestamps, cash entries precede fills and new fills retain their statement order. All edits replay before commit. A later oversell, negative cash balance or activity before inception rejects the batch. Split large statements into chronological batches within the 1 MB request limit. Read the current version after a conflict or uncertain response and reconcile before retrying.
+
+Sharpe and annualized volatility use calendar-day returns with a 365.25-day year, sample standard deviation and a zero risk-free rate. Missing daily marks carry forward. Daily returns treat deposits as start-of-day flows and withdrawals as end-of-day flows. The all-time return compounds those returns, and maximum drawdown measures the largest peak-to-trough drop in that series. Each sell fill, including a partial exit, contributes its fee-adjusted realized P/L to win rate, win/loss count ratio and profit factor. Breakeven exits count toward win rate's denominator. Undefined statistics display as a dash.
 
 ### Migrating existing paper portfolios
 

@@ -4,6 +4,7 @@ import io.github.zeal18.zio.mongodb.bson.annotations.BsonId
 import io.github.zeal18.zio.mongodb.bson.codecs.Codec
 import io.github.zeal18.zio.mongodb.bson.codecs.Codec.*
 import io.github.zeal18.zio.mongodb.driver.{MongoDatabase, filters}
+import io.github.zeal18.zio.mongodb.driver.model.ReplaceOptions
 import io.github.zeal18.zio.mongodb.driver.sorts.Sort
 import io.greensheep.trading.core.types.*
 import com.mongodb.{MongoException, ReadConcern, WriteConcern, TransactionOptions}
@@ -34,6 +35,9 @@ object PortfolioRepo {
   object Head { implicit val codec: Codec[Head] = Codec.derived[Head] }
   object Receipt { implicit val codec: Codec[Receipt] = Codec.derived[Receipt] }
   final case class Conflict(message: String) extends Exception(message)
+  final case class Snapshot(history: PortfolioHistory, version: String)
+  private final case class Settings(opening: Option[PortfolioOpening], generation: Long)
+  private object Settings { implicit val codec: JsonCodec[Settings] = DeriveJsonCodec.gen[Settings] }
   private val headId = filters.eq("_id", "head")
   private val options = TransactionOptions.builder().readConcern(ReadConcern.SNAPSHOT)
     .writeConcern(WriteConcern.MAJORITY).build()
@@ -171,6 +175,7 @@ object PortfolioRepo {
         _ <- ZIO.fail(new IllegalStateException("Portfolio migration incomplete")).unless(h.ready || migrating)
         prior <- receipts.find(session, filters.eq("_id", trade.id)).runHead
         result <- prior match {
+          case Some(r) if r.json.isEmpty => ZIO.fail(Conflict("Trade ID was removed from history"))
           case Some(r) => decode[PortfolioTrade](r.json).flatMap(existing =>
             if (existing == trade) ZIO.succeed(false) else ZIO.fail(Conflict("Trade id already exists with different details")))
           case None => for {
@@ -179,9 +184,7 @@ object PortfolioRepo {
               Portfolio.validate(trade, Instant.now())
               require(h.lastTime.isEmpty || !trade.executedAt.isBefore(Instant.parse(h.lastTime)), "Trades must be submitted in chronological order")
               val updated = Portfolio.applyTrade(state, trade)
-              require(updated.holdings.size <= MaxOpenPositions, "Portfolio open-position limit reached (10000)")
-              require(updated.toJson.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MaxCheckpointBytes,
-                "Portfolio checkpoint size limit reached (4 MiB)")
+              checkCheckpoint(updated)
               updated
             }
             old <- buckets.find(session, filters.eq("_id", h.bucket)).runHead
@@ -202,13 +205,121 @@ object PortfolioRepo {
       } yield result
     }
 
-  def trades: ZIO[MongoDatabase, Throwable, Vector[PortfolioTrade]] = for {
-    db <- ZIO.service[MongoDatabase]
-    h <- db.getCollection[Head]("portfolio_heads").find(headId).runHead
-    result <- if (h.exists(_.ready)) transaction(db) { session => for {
-      rows <- db.getCollection[Bucket]("portfolio_buckets").find(session).sort(Sort.Asc("_id")).run.toZIOStream().runCollect
-      values <- ZIO.foreach(rows.flatMap(_.trades))(decode[PortfolioTrade])
-    } yield values.toVector }
-    else legacy(db).flatMap(row => decode[Vector[PortfolioTrade]](row.fold("[]")(_.json)))
-  } yield result
+  private def checkCheckpoint(state: PortfolioLedger): Unit = {
+    require(state.holdings.size <= MaxOpenPositions, "Portfolio open-position limit reached (10000)")
+    require(state.toJson.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MaxCheckpointBytes,
+      "Portfolio checkpoint size limit reached (4 MiB)")
+  }
+
+  private def settings(db: MongoDatabase, session: ClientSession): Task[Settings] =
+    db.getCollection[Receipt]("portfolio_settings").find(session, headId).runHead.flatMap {
+      case Some(row) => decode[Settings](row.json)
+      case None => ZIO.succeed(Settings(None, 0))
+    }
+
+  private def readBuckets(db: MongoDatabase, session: ClientSession, name: String): Task[Vector[Bucket]] =
+    db.getCollection[Bucket](name).find(session).sort(Sort.Asc("_id")).run.toZIOStream().runCollect.map(_.toVector)
+
+  private def history(config: Settings, fills: Vector[Bucket], cash: Vector[Bucket]): Task[PortfolioHistory] = for {
+    trades <- ZIO.foreach(fills.flatMap(_.trades))(decode[PortfolioTrade])
+    entries <- ZIO.foreach(cash.flatMap(_.trades))(decode[CashEntry])
+  } yield PortfolioHistory(config.opening, trades, entries)
+
+  def snapshot: ZIO[MongoDatabase, Throwable, Snapshot] = ZIO.serviceWithZIO[MongoDatabase] { db =>
+    val heads = db.getCollection[Head]("portfolio_heads")
+    heads.find(headId).runHead.flatMap {
+      case Some(head) if head.ready => transaction(db) { session =>
+        for {
+          h <- heads.find(session, headId).runHead.someOrFail(new IllegalStateException("Missing portfolio head"))
+          config <- settings(db, session)
+          fills <- readBuckets(db, session, "portfolio_buckets")
+          cash <- readBuckets(db, session, "portfolio_cash_buckets")
+          data <- history(config, fills, cash)
+        } yield Snapshot(data, s"${config.generation}-${h.count}")
+      }
+      case _ => for {
+        row <- legacy(db)
+        fills <- decode[Vector[PortfolioTrade]](row.fold("[]")(_.json))
+      } yield Snapshot(PortfolioHistory(None, fills, Vector.empty), s"0-${fills.size}")
+    }
+  }
+
+  def trades: ZIO[MongoDatabase, Throwable, Vector[PortfolioTrade]] = snapshot.map(_.history.trades)
+
+  // The maximum count normally fits. Binary search only when UTF-8 payloads reach the BSON cap.
+  private def pack(db: MongoDatabase, rows: Vector[String]): Vector[Bucket] = {
+    val buckets = Vector.newBuilder[Bucket]
+    var offset = 0
+    var id = 0L
+    while (offset < rows.size) {
+      def candidate(n: Int) = Bucket(id, rows.slice(offset, offset + n), offset + n < rows.size)
+      var high = math.min(MaxTrades, rows.size - offset)
+      var low = if (bsonSize(db, candidate(high)) <= MaxBytes) high else 0
+      while (low < high) {
+        val mid = (low + high + 1) / 2
+        if (bsonSize(db, candidate(mid)) <= MaxBytes) low = mid else high = mid - 1
+      }
+      require(low > 0, "Entry exceeds bucket BSON limit")
+      buckets += candidate(low)
+      offset += low
+      id += 1
+    }
+    buckets.result()
+  }
+
+  private def syncBuckets(db: MongoDatabase, session: ClientSession, name: String, previous: Vector[Bucket],
+      next: Vector[Bucket]): Task[Unit] = {
+    val collection = db.getCollection[Bucket](name)
+    ZIO.foreachDiscard(next.zipWithIndex) { case (b, i) => previous.lift(i) match {
+      case Some(old) if old == b => ZIO.unit
+      case Some(_) => collection.replaceOne(session, filters.eq("_id", b.id), b).unit
+      case None => collection.insertOne(session, b).unit
+    }} *> ZIO.foreachDiscard(previous.drop(next.size))(b => collection.deleteOne(session, filters.eq("_id", b.id)).unit)
+  }
+
+  def edit(input: HistoryEdit): ZIO[MongoDatabase, Throwable, String] = ZIO.serviceWithZIO[MongoDatabase] { db =>
+    ensure(db) *> transaction(db) { session =>
+      val heads = db.getCollection[Head]("portfolio_heads")
+      val receipts = db.getCollection[Receipt]("portfolio_receipts")
+      val configs = db.getCollection[Receipt]("portfolio_settings")
+      for {
+        h <- heads.find(session, headId).runHead.someOrFail(new IllegalStateException("Missing portfolio head"))
+        _ <- ZIO.fail(new IllegalStateException("Portfolio migration incomplete")).unless(h.ready)
+        config <- settings(db, session)
+        version = s"${config.generation}-${h.count}"
+        _ <- ZIO.fail(Conflict("Portfolio changed. Read the portfolio again before editing.")).unless(input.expectedVersion == version)
+        fillBuckets <- readBuckets(db, session, "portfolio_buckets")
+        cashBuckets <- readBuckets(db, session, "portfolio_cash_buckets")
+        current <- history(config, fillBuckets, cashBuckets)
+        next <- ZIO.attempt(Portfolio.edited(current, input, Instant.now()))
+        events = next.events
+        result <- if (current == next) ZIO.succeed(version) else for {
+          ledger <- ZIO.attempt {
+            val state = events.foldLeft(PortfolioLedger(next.capital, 0, Vector.empty)) { (before, event) =>
+              val after = Portfolio.applyEvent(before, event)
+              require(after.holdings.size <= MaxOpenPositions, "Portfolio open-position limit reached (10000)")
+              after
+            }
+            checkCheckpoint(state)
+            state
+          }
+          fills = if (current.trades == next.trades) fillBuckets else pack(db, next.trades.map(_.toJson))
+          cash = if (current.cashEntries == next.cashEntries) cashBuckets else pack(db, next.cashEntries.map(_.toJson))
+          _ <- syncBuckets(db, session, "portfolio_buckets", fillBuckets, fills)
+          _ <- syncBuckets(db, session, "portfolio_cash_buckets", cashBuckets, cash)
+          _ <- ZIO.foreachDiscard(input.trades) { t =>
+            receipts.replaceOne(session, filters.eq("_id", t.id), Receipt(t.id, t.toJson), ReplaceOptions(upsert = true))
+          }
+          // A delayed append retry must never resurrect a removed fill.
+          _ <- ZIO.foreachDiscard(input.removeTradeIds)(id => receipts.replaceOne(session, filters.eq("_id", id), Receipt(id, "")))
+          updated = Settings(next.opening, config.generation + 1)
+          row = Receipt("head", updated.toJson)
+          _ <- configs.replaceOne(session, headId, row, ReplaceOptions(upsert = true))
+          lastTime = events.lastOption.map(Portfolio.time).orElse(next.opening.map(_.inceptionAt))
+          _ <- heads.replaceOne(session, headId, h.copy(count = next.trades.size, bucket = fills.lastOption.fold(0L)(_.id),
+            checkpoint = ledger.toJson, lastTime = lastTime.fold("")(_.toString)))
+        } yield s"${updated.generation}-${next.trades.size}"
+      } yield result
+    }
+  }
 }

@@ -120,3 +120,14 @@ export const fetchReports = (market, signal, offset = 0, agentName = null) => {
   return fetchSection(market, `reports?limit=50&offset=${offset}${agent}`, signal);
 };
 export const fetchPortfolio = (market, signal) => fetchSection(market, 'portfolio', signal);
+
+export async function savePortfolioOpening(market, expectedVersion, amount, inceptionAt) {
+  // Keep the entered decimal intact even when it exceeds JavaScript's precision.
+  if (!/^(0|[1-9]\d*)(\.\d{1,8})?$/.test(amount)) throw new Error('Enter a nonnegative amount with up to 8 decimal places.');
+  const res = await fetch(apiPath(`${marketRoot(market)}/portfolio/history`), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: `{"expectedVersion":${JSON.stringify(expectedVersion)},"opening":{"initialCapital":${amount},"inceptionAt":${JSON.stringify(inceptionAt)}}}`,
+  });
+  if (!res.ok) throw new Error(await res.text() || `Opening balance: ${res.status}`);
+  return res.json();
+}

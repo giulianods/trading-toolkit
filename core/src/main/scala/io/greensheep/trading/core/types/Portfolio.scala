@@ -9,6 +9,26 @@ object PortfolioTrade {
   implicit val codec: JsonCodec[PortfolioTrade] = DeriveJsonCodec.gen[PortfolioTrade]
 }
 
+final case class PortfolioOpening(initialCapital: BigDecimal, inceptionAt: Instant)
+object PortfolioOpening { implicit val codec: JsonCodec[PortfolioOpening] = DeriveJsonCodec.gen[PortfolioOpening] }
+
+final case class CashEntry(id: String, kind: String, amount: BigDecimal, executedAt: Instant, notes: String = "") {
+  def signedAmount: BigDecimal = if (kind == "withdrawal" || kind == "fee") -amount else amount
+}
+object CashEntry { implicit val codec: JsonCodec[CashEntry] = DeriveJsonCodec.gen[CashEntry] }
+
+final case class PortfolioHistory(opening: Option[PortfolioOpening], trades: Vector[PortfolioTrade], cashEntries: Vector[CashEntry]) {
+  def capital: BigDecimal = opening.fold(Portfolio.InitialCapital)(_.initialCapital)
+  // Cash entries precede fills at identical timestamps. Stable sorting preserves statement order within each group.
+  def events: Vector[CashEntry | PortfolioTrade] =
+    (cashEntries ++ trades).sortBy(Portfolio.time)
+}
+
+final case class HistoryEdit(expectedVersion: String, opening: Option[PortfolioOpening] = None,
+    trades: Vector[PortfolioTrade] = Vector.empty, removeTradeIds: Vector[String] = Vector.empty,
+    cashEntries: Vector[CashEntry] = Vector.empty, removeCashIds: Vector[String] = Vector.empty)
+object HistoryEdit { implicit val codec: JsonCodec[HistoryEdit] = DeriveJsonCodec.gen[HistoryEdit] }
+
 final case class Holding(ticker: String, quantity: BigDecimal, costBasis: BigDecimal)
 object Holding { implicit val codec: JsonCodec[Holding] = DeriveJsonCodec.gen[Holding] }
 final case class PortfolioLedger(cash: BigDecimal, realizedPnl: BigDecimal, holdings: Vector[Holding])
@@ -17,6 +37,50 @@ object PortfolioLedger { implicit val codec: JsonCodec[PortfolioLedger] = Derive
 /** Cash-only, long-only paper ledger. Average cost includes buy fees; sell fees reduce realized P/L. */
 object Portfolio {
   val InitialCapital: BigDecimal = 100000
+
+  def time(event: CashEntry | PortfolioTrade): Instant = event match {
+    case t: PortfolioTrade => t.executedAt
+    case c: CashEntry => c.executedAt
+  }
+
+  def applyEvent(state: PortfolioLedger, event: CashEntry | PortfolioTrade): PortfolioLedger = event match {
+    case t: PortfolioTrade => applyTrade(state, t)
+    case c: CashEntry =>
+      val cash = state.cash + c.signedAmount
+      require(cash >= 0, s"Insufficient cash for ${c.id}")
+      val pnl = if (c.kind == "income" || c.kind == "fee") c.signedAmount else BigDecimal(0)
+      state.copy(cash = cash, realizedPnl = state.realizedPnl + pnl)
+  }
+
+  def edited(current: PortfolioHistory, edit: HistoryEdit, now: Instant): PortfolioHistory = {
+    def merge[A](existing: Vector[A], changes: Vector[A], remove: Vector[String])(id: A => String, at: A => Instant): Vector[A] = {
+      val byId = changes.map(v => id(v) -> v).toMap
+      val removed = remove.toSet
+      val known = existing.iterator.map(id).toSet
+      require(byId.size == changes.size && removed.size == remove.size, "Duplicate IDs in history edit")
+      require(removed.intersect(byId.keySet).isEmpty, "Cannot remove and update the same ID")
+      require(removed.subsetOf(known), "Unknown ID for removal")
+      (existing.filterNot(v => removed(id(v))).map(v => byId.getOrElse(id(v), v)) ++
+        changes.filterNot(v => known(id(v)))).sortBy(at)
+    }
+    edit.opening.foreach { o =>
+      require(o.initialCapital >= 0 && o.initialCapital <= BigDecimal("1e18") && o.initialCapital.scale <= 8, "Invalid opening capital")
+      require(!o.inceptionAt.isAfter(now), "Inception cannot be in the future")
+    }
+    edit.trades.foreach(validate(_, now))
+    edit.cashEntries.foreach { c =>
+      require(c.id.matches("[A-Za-z0-9_-]{1,100}"), "Invalid cash entry ID")
+      require(Set("deposit", "withdrawal", "income", "fee")(c.kind), "Invalid cash entry kind")
+      require(c.amount > 0 && c.amount <= BigDecimal("1e18") && c.amount.scale <= 8, "Invalid cash amount")
+      require(!c.executedAt.isAfter(now) && c.notes.length <= 4000, "Invalid cash entry timestamp or notes")
+    }
+    val result = PortfolioHistory(edit.opening.orElse(current.opening),
+      merge(current.trades, edit.trades, edit.removeTradeIds)(_.id, _.executedAt),
+      merge(current.cashEntries, edit.cashEntries, edit.removeCashIds)(_.id, _.executedAt))
+    result.opening.foreach(o => require(result.trades.headOption.forall(!_.executedAt.isBefore(o.inceptionAt)) &&
+      result.cashEntries.headOption.forall(!_.executedAt.isBefore(o.inceptionAt)), "Activity precedes account inception"))
+    result
+  }
 
   def validate(trade: PortfolioTrade, now: Instant): Unit = {
     require(trade.id.matches("[A-Za-z0-9_-]{1,100}"), "id must contain 1-100 letters, digits, underscores or hyphens")
