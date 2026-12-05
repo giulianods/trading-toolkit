@@ -18,13 +18,17 @@ test('snaps the cursor to actual dates and supports keyboard navigation and rang
   const pointer = new MouseEvent('pointermove', { bubbles: true, clientX: 290 });
   fireEvent(plot, pointer);
   expect(readout).toHaveTextContent('2026-03-20RON 1600.00');
-  expect(plot.querySelector('.equity-crosshair')).toBeInTheDocument();
+  const axes = plot.parentElement;
+  expect(axes.querySelector('.equity-axis-date')).toHaveTextContent('2026-03-20');
+  expect(axes.querySelector('.equity-axis-value')).toHaveTextContent('RON 1600.00');
+  expect(plot.querySelectorAll('.equity-crosshair')).toHaveLength(2);
   fireEvent.keyDown(plot, { key: 'Home' });
   expect(readout).toHaveTextContent('2026-01-01RON 1200.00');
   fireEvent.keyDown(plot, { key: 'ArrowRight' });
   expect(readout).toHaveTextContent('2026-03-20RON 1600.00');
   fireEvent.keyDown(plot, { key: 'Escape' });
   expect(plot.querySelector('.equity-crosshair')).toBeNull();
+  expect(axes.querySelector('.equity-axis-label')).toBeNull();
   fireEvent.click(within(screen.getByRole('group', { name: 'Equity date range' })).getByText('1M'));
   fireEvent.keyDown(plot, { key: 'Home' });
   expect(readout).toHaveTextContent('2026-03-20RON 1600.00');

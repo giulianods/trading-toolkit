@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { fetchPortfolio, savePortfolioOpening } from '../api';
+import React, { useEffect, useId, useState } from 'react';
+import { fetchPortfolio } from '../api';
 import EquityChart from './EquityChart';
 import TradeHistory, { TradeFills } from './TradeHistory';
 
@@ -7,49 +7,23 @@ const number = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigit
 const pnlClass = (v) => Number(v) >= 0 ? 'pnl-positive' : 'pnl-negative';
 const metric = (v, suffix = '') => v == null ? '—' : `${Number(v).toFixed(2)}${suffix}`;
 
-function OpeningBalance({ market, data, money, onSave }) {
-  const [editing, setEditing] = useState(false);
-  const initialCapital = data.initialCapitalDecimal ?? String(data.initialCapital);
-  const [capital, setCapital] = useState(initialCapital);
-  const initialTime = data.inceptionAt?.slice(0, 19) || '';
-  const [inception, setInception] = useState(initialTime);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  async function submit(event) {
-    event.preventDefault();
-    setSaving(true);
-    setError('');
-    try {
-      const timestamp = inception === initialTime && data.inceptionAt ? data.inceptionAt : new Date(`${inception}Z`).toISOString();
-      await savePortfolioOpening(market, data.version, capital.trim(), timestamp);
-      onSave();
-    } catch (e) {
-      setError(e.message);
-      setSaving(false);
-    }
-  }
-  return <section className="panel"><div className="panel-heading">
-    <div><h2>Opening balance</h2><p className="muted">{money(data.initialCapital)} · {data.inceptionAt ? new Date(data.inceptionAt).toLocaleString() : 'Inception time unset'}</p></div>
-    {!editing && <button className="secondary-button" onClick={() => setEditing(true)}>Edit opening balance</button>}
-  </div>{editing && <form className="opening-form" onSubmit={submit}>
-    <label>Starting capital ({data.currency})<input required inputMode="decimal" value={capital} onChange={(e) => setCapital(e.target.value)} /></label>
-    <label>Inception time (UTC)<input type="datetime-local" step="1" required value={inception} onChange={(e) => setInception(e.target.value)} /></label>
-    <button className="secondary-button" disabled={saving}>{saving ? 'Saving…' : 'Save opening balance'}</button>
-    <button type="button" className="secondary-button" disabled={saving} onClick={() => { setCapital(initialCapital); setInception(initialTime); setError(''); setEditing(false); }}>Cancel</button>
-    {error && <p role="alert">{error}</p>}
-  </form>}</section>;
-}
-
 function Performance({ stats }) {
+  const [activeHelp, setActiveHelp] = useState(null);
+  const helpId = useId();
   const metrics = [
-    ['Sharpe ratio', metric(stats.sharpeRatio)], ['Annualized volatility', metric(stats.annualizedVolatilityPercent, '%')],
+    ['Sharpe ratio', metric(stats.sharpeRatio), 'Assumes a 0% risk-free rate and uses calendar-day returns.'],
+    ['Annualized volatility', metric(stats.annualizedVolatilityPercent, '%'), 'Uses calendar-day returns and a 365.25-day year.'],
     ['Max drawdown', metric(stats.maxDrawdownPercent, '%')], ['Win/loss ratio', metric(stats.winLossRatio)],
     ['Win rate', metric(stats.winRatePercent, '%')], ['Profit factor', metric(stats.profitFactor)],
   ];
   return <section className="panel"><div className="panel-heading"><h2>Performance statistics</h2><span>Since inception</span></div>
-    <dl className="performance-metrics">{metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    <dl className="performance-metrics">{metrics.map(([label, value, help]) => <div key={label}>
+      <dt>{label}{help && <button type="button" className="metric-help" aria-label={`About ${label}`} title={help}
+        aria-expanded={activeHelp === label} aria-controls={activeHelp === label ? helpId : undefined}
+        onClick={() => setActiveHelp(current => current === label ? null : label)}>?</button>}</dt>
+      <dd>{value}{activeHelp === label && <small className="metric-help-text" id={helpId}>{help}</small>}</dd>
+    </div>)}</dl>
     <p className="performance-detail muted">{stats.winningExits} winning · {stats.losingExits} losing · {stats.flatExits} breakeven sell fills. Each partial sale counts as one exit after fees.</p>
-    <p className="performance-detail muted">Sharpe and volatility use calendar-day returns, carried-forward prices and a 365.25-day year. Sharpe assumes a 0% risk-free rate. Returns and drawdown adjust for deposits and withdrawals. A dash means the metric is undefined.</p>
   </section>;
 }
 
@@ -73,7 +47,6 @@ export default function Portfolio({ market }) {
       </div>
       <EquityChart history={data.history} money={money} />
       {data.performance && <Performance stats={data.performance} />}
-      <OpeningBalance data={data} market={market} money={money} onSave={() => setRefresh((v) => v + 1)} />
       <div className="panel"><div className="panel-heading"><h2>Positions</h2><span>{data.positions.length} holdings</span></div>
         {!data.positions.length ? <p className="section-empty">No open positions. Starting capital: {money(data.initialCapital)}.</p> : <div className="table-scroll"><table><thead><tr>{['Symbol', 'Quantity', 'Avg. entry', 'Last price', 'Market value', 'Unrealized P/L', 'Price as of'].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>
           {data.positions.map((p) => <tr key={p.ticker}><th>{p.ticker}</th><td>{number(p.quantity)}</td><td>{money(p.averageEntryPrice)}</td><td>{money(p.currentPrice)}</td><td>{money(p.marketValue)}</td><td className={pnlClass(p.unrealizedPnl)}>{money(p.unrealizedPnl)}</td><td>{p.priceSource === 'last_fill' ? 'Last fill (no close available)' : p.quoteDate}</td></tr>)}

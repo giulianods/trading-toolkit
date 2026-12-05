@@ -15,7 +15,7 @@ power, an equity curve, open positions, realized/unrealized P/L, statement activ
 The market selector applies to all three sections.
 
 Reports and paper ledgers live in each market profile's MongoDB database, so US
-Massive and US Alpaca remain separate. Each portfolio defaults to **100,000** until you set its opening balance and inception time in Portfolio or through the agent. Account currencies are
+Massive and US Alpaca remain separate. Each portfolio defaults to **100,000** until you set its opening balance and inception time through the agent. Account currencies are
 RON for Romania, USD for US profiles, CAD for Canada, EUR for Germany, and JPY for Japan. Fills use the account
 currency with no currency conversion. The account is cash-only and long-only;
 it records executed trades from statements or a paper account. Average

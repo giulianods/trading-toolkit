@@ -51,6 +51,8 @@ export default function EquityChart({ history, money }) {
   const description = useId();
   const { points, ticks, line, area, levels } = useMemo(() => chartData(history, range), [history, range]);
   const active = points[selection];
+  const activeX = active && `${active.x / WIDTH * 100}%`;
+  const activeY = active && `${active.y / HEIGHT * 100}%`;
   const last = points.at(-1);
   const readout = active || last;
 
@@ -78,7 +80,7 @@ export default function EquityChart({ history, money }) {
         {Object.keys(ranges).map((r) => <button key={r} aria-pressed={r === range} onClick={() => { setRange(r); select(null); }}>{r}</button>)}
       </div>
     </div>
-    {!last ? <p className="muted">Set the opening balance or record activity to start your equity history.</p> : <>
+    {!last ? <p className="muted">Equity history starts when an opening balance or activity is recorded.</p> : <>
       <div className="equity-readout" id={description} aria-live="polite">
         <time dateTime={readout.date}>{readout.date}</time><strong>{money(readout.equity)}</strong>
       </div>
@@ -94,15 +96,23 @@ export default function EquityChart({ history, money }) {
               <polygon points={area} fill={`url(#${gradient})`} />
               <polyline points={line} className="equity-line" />
             </>}
-            {active && <line x1={active.x} x2={active.x} y2={HEIGHT} className="equity-crosshair" />}
+            {active && <>
+              <line x1={active.x} x2={active.x} y2={HEIGHT} className="equity-crosshair" />
+              <line x2={WIDTH} y1={active.y} y2={active.y} className="equity-crosshair" />
+            </>}
           </svg>
           {(active || points.length === 1) && <span className="equity-marker"
             style={{ left: `${(active || last).x / WIDTH * 100}%`, top: `${(active || last).y / HEIGHT * 100}%` }} />}
         </div>
-        <div className="equity-y-axis" aria-hidden="true">{levels.map((level, i) => <span key={i}>{money(level)}</span>)}</div>
+        <div className="equity-y-axis" aria-hidden="true">
+          {levels.map((level, i) => <span className="equity-y-tick" key={i}>{money(level)}</span>)}
+          {active && <span className="equity-axis-label equity-axis-value" style={{ top: activeY }}>{money(active.equity)}</span>}
+        </div>
         <div className="equity-x-axis" aria-hidden="true">
           {ticks.map(({ day, percent }, i) => <span key={day} className={ticks.length > 3 && i > 0 && i < ticks.length - 1 && i !== 2 ? 'equity-extra-tick' : ''}
             style={{ left: `${percent}%` }}>{axisDate.format(day)}</span>)}
+          {active && <time className="equity-axis-label equity-axis-date" dateTime={active.date}
+            style={{ '--crosshair-x': activeX }}>{active.date}</time>}
         </div>
       </div>
     </>}
