@@ -29,6 +29,7 @@ object PortfolioValuation {
     var ledger = PortfolioLedger(data.capital, 0, Vector.empty)
     var marks = Map.empty[String, Mark]
     val exits = Vector.newBuilder[BigDecimal]
+    val tradeHistory = new PortfolioTradeHistory
     val returns = Vector.newBuilder[Double]
     var flatDays = 0L
     var priorDay = first
@@ -50,7 +51,9 @@ object PortfolioValuation {
         event match {
           case t: PortfolioTrade =>
             marks = marks.updated(t.ticker, Mark(t.price, None))
-            if (t.side == "sell") exits += next.realizedPnl - ledger.realizedPnl
+            val realizedPnl = next.realizedPnl - ledger.realizedPnl
+            tradeHistory.record(t, realizedPnl)
+            if (t.side == "sell") exits += realizedPnl
           case c: CashEntry if c.kind == "deposit" => deposits += c.amount
           case c: CashEntry if c.kind == "withdrawal" => withdrawals += c.amount
           case _: CashEntry => ()
@@ -102,6 +105,6 @@ object PortfolioValuation {
     PortfolioView(currency, data.capital, ledger.cash, equity, equity - ledger.cash, ledger.realizedPnl,
       positions.map(_.unrealizedPnl).sum, pnl, Option.when(measurable && (count > 0 || data.capital > 0))((growth - 1) * 100),
       positions, data.trades.reverse, history.result(), data.opening.map(_.inceptionAt), version, data.cashEntries.reverse, stats,
-      data.capital.bigDecimal.toPlainString)
+      data.capital.bigDecimal.toPlainString, tradeHistory.result())
   }
 }

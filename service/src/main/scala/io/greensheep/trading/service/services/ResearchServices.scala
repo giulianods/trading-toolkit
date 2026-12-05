@@ -24,7 +24,7 @@ object ResearchServices {
       marketValue: BigDecimal, realizedPnl: BigDecimal, unrealizedPnl: BigDecimal, totalPnl: BigDecimal,
       returnPercent: Option[BigDecimal], positions: Seq[Position], trades: Seq[PortfolioTrade], history: Seq[EquityPoint],
       inceptionAt: Option[Instant], version: String, cashEntries: Seq[CashEntry], performance: PortfolioPerformance,
-      initialCapitalDecimal: String)
+      initialCapitalDecimal: String, tradeHistory: Seq[PortfolioTradeGroup] = Seq.empty)
   object PortfolioView { implicit val codec: JsonCodec[PortfolioView] = DeriveJsonCodec.gen[PortfolioView] }
   final case class Conflict(message: String) extends Exception(message)
 

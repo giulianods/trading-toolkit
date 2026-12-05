@@ -1,0 +1,110 @@
+import React, { useId, useMemo, useState } from 'react';
+
+const DAY = 86400000;
+const WIDTH = 1000;
+const HEIGHT = 260;
+const ranges = { '1M': 30, '3M': 90, '1Y': 365, ALL: Infinity };
+const axisDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function nearestPoint(points, x) {
+  let low = 0;
+  let high = points.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (points[mid].x + points[mid + 1].x < 2 * x) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+function chartData(history, range) {
+  if (!history.length) return { points: [], ticks: [] };
+  const end = Date.parse(history.at(-1).date);
+  const visible = history.filter(({ date }) => Date.parse(date) >= end - ranges[range] * DAY);
+  const start = Date.parse(visible[0].date);
+  const { min, max } = visible.reduce(({ min, max }, { equity }) => ({
+    min: Math.min(min, equity), max: Math.max(max, equity),
+  }), { min: Infinity, max: -Infinity });
+  const padding = (max - min) * 0.1 || Math.max(Math.abs(max) * 0.01, 1);
+  const bottom = Math.max(0, min - padding);
+  const top = max + padding;
+  const points = visible.map(({ date, equity }) => ({
+    date, equity,
+    x: start === end ? WIDTH / 2 : (Date.parse(date) - start) / (end - start) * WIDTH,
+    y: (top - Number(equity)) / (top - bottom) * HEIGHT,
+  }));
+  const count = Math.min(5, Math.floor((end - start) / DAY) + 1);
+  const ticks = Array.from({ length: count }, (_, i) => {
+    const day = count === 1 ? start : start + Math.round((end - start) / DAY * i / (count - 1)) * DAY;
+    return { day, percent: count === 1 ? 50 : (day - start) / (end - start) * 100 };
+  });
+  const line = points.map(({ x, y }) => `${x},${y}`).join(' ');
+  const area = `0,${HEIGHT} ${line} ${WIDTH},${HEIGHT}`;
+  const levels = Array.from({ length: 5 }, (_, i) => top - (top - bottom) * i / 4);
+  return { points, ticks, line, area, levels };
+}
+
+export default function EquityChart({ history, money }) {
+  const [range, setRange] = useState('ALL');
+  const [selection, select] = useState(null);
+  const gradient = useId();
+  const description = useId();
+  const { points, ticks, line, area, levels } = useMemo(() => chartData(history, range), [history, range]);
+  const active = points[selection];
+  const last = points.at(-1);
+  const readout = active || last;
+
+  function move(event) {
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    if (width > 0) select(nearestPoint(points, (event.clientX - left) / width * WIDTH));
+  }
+
+  function navigate(event) {
+    const index = selection ?? points.length - 1;
+    const next = {
+      ArrowLeft: Math.max(0, index - 1), ArrowRight: Math.min(points.length - 1, index + 1),
+      Home: 0, End: points.length - 1, Escape: null,
+    };
+    if (Object.hasOwn(next, event.key)) {
+      event.preventDefault();
+      select(next[event.key]);
+    }
+  }
+
+  return <section className="portfolio-chart panel">
+    <div className="panel-heading">
+      <h2>Equity history</h2>
+      <div className="range-buttons" role="group" aria-label="Equity date range">
+        {Object.keys(ranges).map((r) => <button key={r} aria-pressed={r === range} onClick={() => { setRange(r); select(null); }}>{r}</button>)}
+      </div>
+    </div>
+    {!last ? <p className="muted">Set the opening balance or record activity to start your equity history.</p> : <>
+      <div className="equity-readout" id={description} aria-live="polite">
+        <time dateTime={readout.date}>{readout.date}</time><strong>{money(readout.equity)}</strong>
+      </div>
+      <div className="equity-plot-layout">
+        <div className="equity-plot" tabIndex={0} role="group" aria-label="Equity chart. Use the arrow keys to explore."
+          aria-describedby={description} onPointerMove={move} onPointerDown={move} onPointerLeave={() => select(null)}
+          onKeyDown={navigate} onFocus={() => select(i => i ?? points.length - 1)} onBlur={() => select(null)}>
+          <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id={gradient} x2="0" y2="100%"><stop stopColor="#34d399" stopOpacity=".24" /><stop offset="100%" stopColor="#34d399" stopOpacity=".015" /></linearGradient></defs>
+            {levels.map((level, i) => <line key={i} x2={WIDTH} y1={i * HEIGHT / 4} y2={i * HEIGHT / 4} className="equity-gridline" />)}
+            {ticks.map(({ day, percent }) => <line key={day} x1={percent * WIDTH / 100} x2={percent * WIDTH / 100} y2={HEIGHT} className="equity-gridline" />)}
+            {points.length > 1 && <>
+              <polygon points={area} fill={`url(#${gradient})`} />
+              <polyline points={line} className="equity-line" />
+            </>}
+            {active && <line x1={active.x} x2={active.x} y2={HEIGHT} className="equity-crosshair" />}
+          </svg>
+          {(active || points.length === 1) && <span className="equity-marker"
+            style={{ left: `${(active || last).x / WIDTH * 100}%`, top: `${(active || last).y / HEIGHT * 100}%` }} />}
+        </div>
+        <div className="equity-y-axis" aria-hidden="true">{levels.map((level, i) => <span key={i}>{money(level)}</span>)}</div>
+        <div className="equity-x-axis" aria-hidden="true">
+          {ticks.map(({ day, percent }, i) => <span key={day} className={ticks.length > 3 && i > 0 && i < ticks.length - 1 && i !== 2 ? 'equity-extra-tick' : ''}
+            style={{ left: `${percent}%` }}>{axisDate.format(day)}</span>)}
+        </div>
+      </div>
+    </>}
+  </section>;
+}

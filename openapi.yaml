@@ -968,6 +968,22 @@ components:
         priceSource: {type: string, enum: [close, last_fill]}
         marketValue: {type: number}
         unrealizedPnl: {type: number}
+    PortfolioTradeGroup:
+      type: object
+      description: Fills for one continuous position in a symbol, from its first buy until the quantity returns to zero. A later re-entry starts a new group. Cash entries are excluded.
+      required: [ticker, openedAt, lastFillAt, boughtQuantity, soldQuantity, remainingQuantity, buyCost, sellProceeds, realizedPnl, fillIds]
+      properties:
+        ticker: {type: string}
+        openedAt: {type: string, format: date-time}
+        lastFillAt: {type: string, format: date-time}
+        closedAt: {type: string, format: date-time, description: Present once the position is fully sold}
+        boughtQuantity: {type: number}
+        soldQuantity: {type: number}
+        remainingQuantity: {type: number}
+        buyCost: {type: number, description: Total purchase cost including buy fees}
+        sellProceeds: {type: number, description: Total sale proceeds after sell fees}
+        realizedPnl: {type: number, description: Realized P/L across sales using the portfolio average-cost method}
+        fillIds: {type: array, items: {type: string}, description: IDs of the associated trades in ledger order}
     PortfolioView:
       type: object
       properties:
@@ -991,6 +1007,10 @@ components:
         trades:
           type: array
           items: {$ref: '#/components/schemas/PortfolioTrade'}
+        tradeHistory:
+          type: array
+          description: Open and closed trade groups ordered by most recent fill
+          items: {$ref: '#/components/schemas/PortfolioTradeGroup'}
         history:
           type: array
           items:

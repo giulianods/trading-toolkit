@@ -12,6 +12,27 @@ object ResearchServicesSpec extends ZIOSpecDefault {
     PortfolioValuation.value(country, PortfolioHistory(None, trades, Vector.empty), quotes, today, "test")
 
   override def spec = suite("Portfolio valuation")(
+    test("trade history matches scale-ins, partial exits and separate re-entries with ledger P/L") {
+      val firstBuy = buy.copy(quantity = 2, price = 100, fees = 2)
+      val add = buy.copy(id = "add", quantity = 2, price = 120, fees = 2)
+      val partial = buy.copy(id = "partial", side = "sell", quantity = 1, price = 131, fees = 1)
+      val exit = buy.copy(id = "exit", side = "sell", quantity = 3, price = 100, fees = 3,
+        executedAt = buy.executedAt.plusSeconds(86400))
+      val reentry = firstBuy.copy(id = "reentry", executedAt = exit.executedAt)
+      val trim = partial.copy(id = "trim", executedAt = exit.executedAt)
+      val other = buy.copy(id = "other", ticker = "XYZ")
+      val view = valuePortfolio("ro", Vector(firstBuy, other, add, partial, exit, reentry, trim), Map.empty, first.plusDays(1))
+      val groups = view.tradeHistory.filter(_.ticker == "ABC")
+      val reopened = groups.head
+      val prior = groups.last
+      assertTrue(groups.size == 2, view.tradeHistory.size == 3,
+        prior.fillIds == Vector("buy", "add", "partial", "exit"), prior.closedAt.contains(exit.executedAt),
+        prior.boughtQuantity == 4, prior.soldQuantity == 4, prior.remainingQuantity == 0,
+        prior.buyCost == 444, prior.sellProceeds == 427, prior.realizedPnl == -17,
+        reopened.fillIds == Vector("reentry", "trim"), reopened.closedAt.isEmpty, reopened.remainingQuantity == 1,
+        reopened.realizedPnl == 29, view.tradeHistory.map(_.realizedPnl).sum == view.realizedPnl,
+        view.positions.find(_.ticker == "ABC").exists(_.quantity == reopened.remainingQuantity))
+    },
     test("calendar-day Sharpe, volatility and peak drawdown exclude transfers and include partial sale fees") {
       val start = buy.executedAt
       val fills = Vector(buy.copy(quantity = 2, price = 50),
