@@ -22,6 +22,21 @@ tags:
   - name: Breadth
   - name: MCP
 paths:
+  /markets/{country}/{provider}/report-agents:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+    get:
+      tags: [Reports]
+      summary: List agents with published reports in the selected market
+      responses:
+        '200':
+          description: Distinct agent names in alphabetical order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: string}
   /markets/{country}/{provider}/reports:
     parameters:
       - $ref: '#/components/parameters/CountryParam'
@@ -30,6 +45,10 @@ paths:
       tags: [Reports]
       summary: Read market reports newest publication first
       parameters:
+        - name: agentName
+          in: query
+          description: Filter before pagination by exact, case-sensitive agent name after trimming. Omit to include all reports.
+          schema: {type: string, minLength: 1, maxLength: 100}
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 200, default: 50}
@@ -48,7 +67,7 @@ paths:
     post:
       tags: [Reports]
       summary: Publish an agent-written Markdown market report
-      description: Reports are stored in the selected market profile. createdAt is assigned by the server; asOf is the date covered by the report.
+      description: Reports are stored in the selected market profile. Send the same agentName each time to publish under the same tab. The server assigns createdAt. The asOf date identifies the period covered.
       requestBody:
         required: true
         content:
@@ -838,8 +857,9 @@ components:
     ReportInput:
       type: object
       additionalProperties: false
-      required: [title, markdown, asOf]
+      required: [title, markdown, asOf, agentName]
       properties:
+        agentName: {type: string, minLength: 1, maxLength: 100}
         title: {type: string, minLength: 1, maxLength: 300}
         markdown: {type: string, minLength: 1, maxLength: 900000}
         asOf: {type: string, format: date}
@@ -847,6 +867,7 @@ components:
       type: object
       required: [id, title, markdown, asOf, createdAt]
       properties:
+        agentName: {type: string, description: Omitted for reports published before agent names were required}
         id: {type: string}
         title: {type: string}
         markdown: {type: string}

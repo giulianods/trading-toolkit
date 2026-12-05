@@ -8,6 +8,8 @@ Click the green sheep logo to open the left navigation drawer. **Screens** keeps
 the existing screening dashboard. **Reports** displays agent-written Markdown
 research newest first, supports browsing older publications and downloading `.md`
 files, and keeps the report's `asOf` date separate from its publication time.
+Agent tabs appear after each agent's first publication in the selected market.
+Use **All reports** to browse across agents and read earlier unattributed reports.
 Raw HTML is rendered as text. **Portfolio** shows account equity, cash/buying
 power, an equity curve, open positions, realized/unrealized P/L, and recorded fills.
 The market selector applies to all three sections.
@@ -24,13 +26,16 @@ Agents can use REST or the equivalent MCP tools:
 
 | Method | Market-qualified path | Purpose |
 |---|---|---|
-| GET | `/markets/{country}/{provider}/reports?limit=50&offset=0` | Latest reports; limit 1–200, offset 0–1,000,000 |
-| POST | `/markets/{country}/{provider}/reports` | Publish `{title, markdown, asOf}`; returns 201 with generated ID/publication time |
+| GET | `/markets/{country}/{provider}/report-agents` | List agent names with published reports |
+| GET | `/markets/{country}/{provider}/reports?limit=50&offset=0` | Latest reports; optional `agentName` filters before pagination |
+| POST | `/markets/{country}/{provider}/reports` | Publish `{title, markdown, asOf, agentName}`; returns 201 with generated ID/publication time |
 | GET | `/markets/{country}/{provider}/reports/{id}` | Read one report |
 | GET | `/markets/{country}/{provider}/portfolio` | Balances, positions, daily equity history, newest-first fills |
 | POST | `/markets/{country}/{provider}/portfolio/trades` | Record `{id, ticker, side, quantity, price, executedAt, fees?, notes?}` |
 
-POST bodies use `Content-Type: application/json`. `asOf` is an ISO date and
+POST bodies use `Content-Type: application/json`. Include the same `agentName`
+on each publication to use the same tab. Names are trimmed, case-sensitive, and
+limited to 100 characters. `asOf` is an ISO date and
 `executedAt` an ISO timestamp with timezone. Submit trades in chronological order
 using the provider's exact ticker, including exchange suffixes. Use a stable
 trade ID when retrying: an identical fill returns 200 without applying it twice;
@@ -135,7 +140,7 @@ underscores and braces removed. Examples:
 | `get_markets_country_provider_financials` | `{"country":"us","provider":"massive","tickers":"AAPL,MSFT","category":"annual"}` |
 | `get_quotes_ticker` | `{"ticker":"AAPL","Accept":"text/csv"}` |
 | `get_markets_country_provider_reports` | `{"country":"ro","provider":"bvb","limit":50}` |
-| `post_markets_country_provider_reports` | `{"country":"ro","provider":"bvb","body":{"title":"Market review","markdown":"# Overview\n\nMarket research…","asOf":"2026-11-18"}}` |
+| `post_markets_country_provider_reports` | `{"country":"ro","provider":"bvb","body":{"agentName":"BVB Research","title":"Market review","markdown":"# Overview\n\nMarket research…","asOf":"2026-11-18"}}` |
 | `get_markets_country_provider_portfolio` | `{"country":"us","provider":"alpaca"}` |
 | `post_markets_country_provider_portfolio_trades` | `{"country":"us","provider":"alpaca","body":{"id":"agent-fill-001","ticker":"AAPL","side":"buy","quantity":10,"price":200,"executedAt":"2026-11-18T15:00:00Z","fees":1,"notes":"Initial position"}}` |
 

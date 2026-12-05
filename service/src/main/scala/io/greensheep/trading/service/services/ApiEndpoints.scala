@@ -234,6 +234,10 @@ object ApiEndpoints {
     )
 
     val marketData = Routes(
+      (Method.GET / "markets" / string("country") / string("provider") / "report-agents") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, _) =>
+          withMarket(store, country, provider)(ResearchServices.reportAgents)
+        },
       (Method.GET / "markets" / string("country") / string("provider") / "reports") ->
         Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
           withMarket(store, country, provider)(ResearchServices.reports(req))

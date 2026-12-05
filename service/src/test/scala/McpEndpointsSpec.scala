@@ -121,7 +121,7 @@ paths:
         val args = Json.obj(op.parameters.map { p => p.name -> (if (p.name == "Accept") Json.fromString("text/csv")
           else if (p.name == "days" || p.name == "limit" || p.name == "offset") Json.fromInt(5)
           else if (p.location == "body" && op.path.endsWith("trades")) json("""{"id":"fill-1","ticker":"AAPL","side":"buy","quantity":2,"price":10,"executedAt":"2026-11-01T12:00:00Z"}""")
-          else if (p.location == "body") json("""{"title":"Research","markdown":"# Market","asOf":"2026-11-01"}""")
+          else if (p.location == "body") json("""{"title":"Research","markdown":"# Market","asOf":"2026-11-01","agentName":"Scout"}""")
           else Json.fromString(p.name + "+& value")) }*)
         for {
           expected <- ZIO.fromEither(op.request(args))

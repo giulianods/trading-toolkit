@@ -114,5 +114,9 @@ async function fetchSection(market, section, signal) {
   return res.json();
 }
 
-export const fetchReports = (market, signal, offset = 0) => fetchSection(market, `reports?limit=50&offset=${offset}`, signal);
+export const fetchReportAgents = (market, signal) => fetchSection(market, 'report-agents', signal);
+export const fetchReports = (market, signal, offset = 0, agentName = null) => {
+  const agent = agentName === null ? '' : `&agentName=${encodeURIComponent(agentName)}`;
+  return fetchSection(market, `reports?limit=50&offset=${offset}${agent}`, signal);
+};
 export const fetchPortfolio = (market, signal) => fetchSection(market, 'portfolio', signal);

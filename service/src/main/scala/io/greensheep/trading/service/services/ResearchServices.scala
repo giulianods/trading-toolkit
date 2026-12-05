@@ -10,9 +10,10 @@ import java.time.{Instant, LocalDate, ZoneOffset}
 import java.util.UUID
 
 object ResearchServices {
-  final case class ReportInput(title: String, markdown: String, asOf: LocalDate)
+  final case class ReportInput(title: String, markdown: String, asOf: LocalDate, agentName: String)
   object ReportInput { implicit val codec: JsonCodec[ReportInput] = DeriveJsonCodec.gen[ReportInput] }
-  final case class ReportView(id: String, title: String, markdown: String, asOf: String, createdAt: String)
+  final case class ReportView(id: String, title: String, markdown: String, asOf: String, createdAt: String,
+      agentName: Option[String])
   object ReportView { implicit val codec: JsonCodec[ReportView] = DeriveJsonCodec.gen[ReportView] }
   final case class Position(ticker: String, quantity: BigDecimal, averageEntryPrice: BigDecimal, costBasis: BigDecimal,
       currentPrice: BigDecimal, quoteDate: Option[String], priceSource: String, marketValue: BigDecimal, unrealizedPnl: BigDecimal)
@@ -25,7 +26,15 @@ object ResearchServices {
   object PortfolioView { implicit val codec: JsonCodec[PortfolioView] = DeriveJsonCodec.gen[PortfolioView] }
   final case class Conflict(message: String) extends Exception(message)
 
-  private def reportView(r: ResearchRepo.Report) = ReportView(r.id, r.title, r.markdown, r.asOf, r.createdAt)
+  private def reportView(r: ResearchRepo.Report) =
+    ReportView(r.id, r.title, r.markdown, r.asOf, r.createdAt, r.agentName)
+
+  private def validateAgentName(name: String): Unit =
+    require(name.nonEmpty && name.length <= 100 && !name.exists(_.isControl),
+      "agentName must contain 1-100 characters without control characters")
+
+  def reportAgents: ZIO[MongoDatabase, Throwable, Response] =
+    ResearchRepo.reportAgents.map(names => Response.json(names.toJson))
 
   private def readJson[A: JsonDecoder](req: Request): Task[A] = for {
     _ <- ZIO.fail(new IllegalArgumentException("Content-Type must be application/json"))
@@ -42,7 +51,9 @@ object ResearchServices {
     offset <- ZIO.attempt(req.url.queryParams.get("offset").fold(0)(_.toInt))
       .mapError(_ => new IllegalArgumentException("offset must be an integer"))
     _ <- ZIO.attempt(require(offset >= 0 && offset <= 1000000, "offset must be between 0 and 1000000"))
-    rows <- ResearchRepo.reports(limit, offset)
+    agentName = req.url.queryParams.get("agentName").map(_.trim)
+    _ <- ZIO.attempt(agentName.foreach(validateAgentName))
+    rows <- ResearchRepo.reports(limit, offset, agentName)
   } yield Response.json(rows.map(reportView).toJson)
 
   def report(id: String): ZIO[MongoDatabase, Throwable, Response] =
@@ -51,13 +62,15 @@ object ResearchServices {
 
   def createReport(req: Request): ZIO[MongoDatabase, Throwable, Response] = for {
     input <- readJson[ReportInput](req)
+    agentName = input.agentName.trim
     _ <- ZIO.attempt {
       require(input.title.trim.nonEmpty && input.title.length <= 300, "title must contain 1-300 characters")
       require(input.markdown.trim.nonEmpty && input.markdown.length <= 900000, "markdown must contain 1-900000 characters")
+      validateAgentName(agentName)
     }
     now <- Clock.instant
     row = ResearchRepo.Report(UUID.randomUUID.toString, input.title.trim, input.markdown, input.asOf.toString,
-      new java.time.format.DateTimeFormatterBuilder().appendInstant(9).toFormatter.format(now))
+      new java.time.format.DateTimeFormatterBuilder().appendInstant(9).toFormatter.format(now), Some(agentName))
     _ <- ResearchRepo.insertReport(row)
   } yield Response.json(reportView(row).toJson).status(Status.Created)
 

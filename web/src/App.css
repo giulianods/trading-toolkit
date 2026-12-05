@@ -147,6 +147,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid #34d399; outline
 .section-empty h2 { color: #e5e7eb; font-size: 20px; }
 .reports-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 28px; align-items: start; }
 .report-list { display: flex; flex-direction: column; gap: 8px; }
+.report-agent-tabs { width: fit-content; justify-content: flex-start; margin-bottom: 16px; }
+.report-agent-tabs button { overflow-wrap: anywhere; }
 .report-list button { text-align: left; display: flex; flex-direction: column; gap: 10px; padding: 20px; border-radius: 8px; border: 1px solid #252e3c; background: #151b24; color: #e5e7eb; cursor: pointer; }
 .report-list button[aria-current] { border-color: #34d39980; background: #34d3990a; }
 .report-list span, .report-list small { font-size: 11px; color: #94a0b2; }

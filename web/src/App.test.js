@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import App from './App';
-import { fetchMarkets, fetchMarketDataStatus, fetchScreens, fetchWatchlist, fetchReports, fetchPortfolio } from './api';
+import { fetchMarkets, fetchMarketDataStatus, fetchScreens, fetchWatchlist, fetchReportAgents, fetchReports, fetchPortfolio } from './api';
 
 jest.mock('./api', () => ({
   ...jest.requireActual('./api'),
@@ -9,6 +9,7 @@ jest.mock('./api', () => ({
   fetchScreens: jest.fn(),
   fetchWatchlist: jest.fn(),
   fetchReports: jest.fn(),
+  fetchReportAgents: jest.fn(),
   fetchPortfolio: jest.fn(),
 }));
 
@@ -22,6 +23,7 @@ beforeEach(() => {
   ]);
   fetchMarketDataStatus.mockResolvedValue({ latestQuoteDate: '2026-11-06' });
   fetchReports.mockResolvedValue([]);
+  fetchReportAgents.mockResolvedValue([]);
   fetchPortfolio.mockResolvedValue({ currency: 'USD', initialCapital: 100000, cash: 100000, equity: 100000, marketValue: 0,
     totalPnl: 0, returnPercent: 0, realizedPnl: 0, unrealizedPnl: 0, positions: [], trades: [], history: [] });
 });
@@ -39,7 +41,7 @@ test('logo opens the section menu, switches sections and preserves market select
   expect(screen.queryByRole('combobox', { name: 'Screen' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: 'Romania · BVB' }));
   expect(await screen.findByText('Romania · BVB · Agent research, latest first')).toBeInTheDocument();
-  expect(fetchReports).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'ro-bvb' }), expect.any(AbortSignal));
+  expect(fetchReports).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'ro-bvb' }), expect.any(AbortSignal), 0, null);
   fireEvent.click(logo);
   fireEvent.click(screen.getByRole('button', { name: /Portfolio/ }));
   expect(await screen.findByText('No open positions. Starting capital:', { exact: false })).toBeInTheDocument();
