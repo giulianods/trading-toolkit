@@ -17,22 +17,37 @@ function nearestPoint(points, x) {
   return low;
 }
 
-function chartData(history, range) {
+function rebasedBenchmark(equity, bars) {
+  let mark = 0;
+  let anchor;
+  return bars.filter(bar => bar.day >= equity[0].date && bar.day <= equity.at(-1).date && Number(bar.close) > 0)
+    .flatMap(bar => {
+      while (mark + 1 < equity.length && equity[mark + 1].date <= bar.day) mark += 1;
+      if (!anchor && Number(equity[mark].equity) > 0) anchor = { equity: Number(equity[mark].equity), close: Number(bar.close) };
+      return anchor ? [{ date: bar.day, equity: anchor.equity * (Number(bar.close) / anchor.close) }] : [];
+    });
+}
+
+function chartData(history, range, benchmark) {
   if (!history.length) return { points: [], ticks: [] };
   const end = Date.parse(history.at(-1).date);
   const visible = history.filter(({ date }) => Date.parse(date) >= end - ranges[range] * DAY);
   const start = Date.parse(visible[0].date);
-  const { min, max } = visible.reduce(({ min, max }, { equity }) => ({
+  const index = rebasedBenchmark(visible, benchmark?.bars || []);
+  const comparison = index.length > 1 ? index : [];
+  const { min, max } = visible.concat(comparison).reduce(({ min, max }, { equity }) => ({
     min: Math.min(min, equity), max: Math.max(max, equity),
   }), { min: Infinity, max: -Infinity });
   const padding = (max - min) * 0.1 || Math.max(Math.abs(max) * 0.01, 1);
   const bottom = Math.max(0, min - padding);
   const top = max + padding;
-  const points = visible.map(({ date, equity }) => ({
+  const project = ({ date, equity }) => ({
     date, equity,
     x: start === end ? WIDTH / 2 : (Date.parse(date) - start) / (end - start) * WIDTH,
     y: (top - Number(equity)) / (top - bottom) * HEIGHT,
-  }));
+  });
+  const points = visible.map(project);
+  const indexLine = comparison.map(project).map(({ x, y }) => `${x},${y}`).join(' ');
   const count = Math.min(5, Math.floor((end - start) / DAY) + 1);
   const ticks = Array.from({ length: count }, (_, i) => {
     const day = count === 1 ? start : start + Math.round((end - start) / DAY * i / (count - 1)) * DAY;
@@ -41,15 +56,16 @@ function chartData(history, range) {
   const line = points.map(({ x, y }) => `${x},${y}`).join(' ');
   const area = `0,${HEIGHT} ${line} ${WIDTH},${HEIGHT}`;
   const levels = Array.from({ length: 5 }, (_, i) => top - (top - bottom) * i / 4);
-  return { points, ticks, line, area, levels };
+  return { points, ticks, line, area, levels, indexLine };
 }
 
-export default function EquityChart({ history, money }) {
+export default function EquityChart({ history, money, benchmark }) {
   const [range, setRange] = useState('ALL');
   const [selection, select] = useState(null);
   const gradient = useId();
   const description = useId();
-  const { points, ticks, line, area, levels } = useMemo(() => chartData(history, range), [history, range]);
+  const { points, ticks, line, area, levels, indexLine } = useMemo(
+    () => chartData(history, range, benchmark), [history, range, benchmark]);
   const active = points[selection];
   const activeX = active && `${active.x / WIDTH * 100}%`;
   const activeY = active && `${active.y / HEIGHT * 100}%`;
@@ -83,6 +99,10 @@ export default function EquityChart({ history, money }) {
     {!last ? <p className="muted">Equity history starts when an opening balance or activity is recorded.</p> : <>
       <div className="equity-readout" id={description} aria-live="polite">
         <time dateTime={readout.date}>{readout.date}</time><strong>{money(readout.equity)}</strong>
+        {indexLine && <span className="equity-benchmark-key"
+          title={`${benchmark.index.name}, rebased to portfolio equity at the first overlapping index close`}>
+          {benchmark.index.symbol} · rebased
+        </span>}
       </div>
       <div className="equity-plot-layout">
         <div className="equity-plot" tabIndex={0} role="group" aria-label="Equity chart. Use the arrow keys to explore."
@@ -92,10 +112,9 @@ export default function EquityChart({ history, money }) {
             <defs><linearGradient id={gradient} x2="0" y2="100%"><stop stopColor="#34d399" stopOpacity=".24" /><stop offset="100%" stopColor="#34d399" stopOpacity=".015" /></linearGradient></defs>
             {levels.map((level, i) => <line key={i} x2={WIDTH} y1={i * HEIGHT / 4} y2={i * HEIGHT / 4} className="equity-gridline" />)}
             {ticks.map(({ day, percent }) => <line key={day} x1={percent * WIDTH / 100} x2={percent * WIDTH / 100} y2={HEIGHT} className="equity-gridline" />)}
-            {points.length > 1 && <>
-              <polygon points={area} fill={`url(#${gradient})`} />
-              <polyline points={line} className="equity-line" />
-            </>}
+            {points.length > 1 && <polygon points={area} fill={`url(#${gradient})`} />}
+            {indexLine && <polyline points={indexLine} className="equity-benchmark-line" />}
+            {points.length > 1 && <polyline points={line} className="equity-line" />}
             {active && <>
               <line x1={active.x} x2={active.x} y2={HEIGHT} className="equity-crosshair" />
               <line x2={WIDTH} y1={active.y} y2={active.y} className="equity-crosshair" />

@@ -12,6 +12,7 @@ Agent tabs appear after each agent's first publication in the selected market.
 Use **All reports** to browse across agents and read earlier unattributed reports.
 Raw HTML is rendered as text. **Portfolio** shows account equity, cash/buying
 power, an equity curve, open positions, realized/unrealized P/L, statement activity and performance statistics.
+Equity history overlays the market's primary index when historical closes overlap the selected range. The dashed index line starts at portfolio equity at the first overlapping index close. Trade History lists fully closed positions. Expand one to see its fills at their execution prices on a daily candlestick chart, with up to 45 available trading sessions before the first fill and 30 after the last. The crosshair follows the same session in the price and volume panels. Horizontal entry and exit rays extend to the right from the first buy and final sell, leaving space at the chart edge. Dotted price guides mark gains and losses from the quantity-weighted average buy price before fees.
 The market selector applies to all three sections.
 
 Reports and paper ledgers live in each market profile's MongoDB database, so US

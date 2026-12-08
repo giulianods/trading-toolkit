@@ -64,12 +64,15 @@ export async function fetchWatchlist(market, name, day) {
  * @param {string} ticker
  */
 export async function fetchQuotes(market, ticker) {
+  return (await fetchQuoteHistory(market, ticker)).slice(-DEFAULT_CHART_DAYS);
+}
+
+export async function fetchQuoteHistory(market, ticker, signal) {
   const url = apiPath(`${marketRoot(market)}/quotes/${encodeURIComponent(ticker)}`);
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Quotes ${ticker}: ${res.status}`);
   const data = await res.json();
-  const quotes = data.quotes || [];
-  return quotes.slice(-DEFAULT_CHART_DAYS);
+  return data.quotes || [];
 }
 
 const DESCRIPTION_CHUNK = 200;
@@ -120,6 +123,11 @@ export const fetchReports = (market, signal, offset = 0, agentName = null) => {
   return fetchSection(market, `reports?limit=50&offset=${offset}${agent}`, signal);
 };
 export const fetchPortfolios = (market, signal) => fetchSection(market, 'portfolios', signal);
+export async function fetchPortfolioBenchmark(market, signal) {
+  const [primary] = await fetchSection(market, 'indexes', signal);
+  return primary ? fetchSection(market, `indexes/history?name=${encodeURIComponent(primary.symbol)}`, signal) : null;
+}
+
 export const fetchPortfolio = (market, signal, portfolioId = 'default') =>
   fetchSection(market, portfolioId === 'default' ? 'portfolio' : `portfolio?portfolioId=${encodeURIComponent(portfolioId)}`, signal);
 

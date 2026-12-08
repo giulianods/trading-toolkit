@@ -39,3 +39,17 @@ test('draws a finite marker for a single flat balance', () => {
   const plot = screen.getByRole('group', { name: /Equity chart/ });
   expect(plot.querySelector('.equity-marker')).toHaveStyle({ left: '50%', top: '100%' });
 });
+
+test('rebases BET in the visible range and draws it only over overlapping daily closes', () => {
+  const benchmark = { index: { symbol: 'BET', name: 'Bucharest Exchange Trading' }, bars: [
+    { day: '2026-03-20', close: 500 }, { day: '2026-04-04', close: 550 }, { day: '2026-04-05', close: 700 },
+  ] };
+  render(<EquityChart history={history} benchmark={benchmark} money={money} />);
+  expect(screen.getByText('BET · rebased')).toBeVisible();
+  const plot = screen.getByRole('group', { name: /Equity chart/ });
+  const benchmarkPoints = () => plot.querySelector('.equity-benchmark-line').getAttribute('points').split(' ');
+  expect(benchmarkPoints()).toHaveLength(2);
+  expect(benchmarkPoints()[0]).toBe(plot.querySelector('.equity-line').getAttribute('points').split(' ')[1]);
+  fireEvent.click(screen.getByRole('button', { name: '1M' }));
+  expect(benchmarkPoints()[0]).toBe(plot.querySelector('.equity-line').getAttribute('points').split(' ')[0]);
+});

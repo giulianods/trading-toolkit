@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import App from './App';
-import { fetchMarkets, fetchMarketDataStatus, fetchScreens, fetchWatchlist, fetchReportAgents, fetchReports, fetchPortfolio, fetchPortfolios } from './api';
+import { fetchMarkets, fetchMarketDataStatus, fetchScreens, fetchWatchlist, fetchReportAgents, fetchReports,
+  fetchPortfolio, fetchPortfolioBenchmark, fetchPortfolios } from './api';
 
 jest.mock('./api', () => ({
   ...jest.requireActual('./api'),
@@ -11,6 +12,7 @@ jest.mock('./api', () => ({
   fetchReports: jest.fn(),
   fetchReportAgents: jest.fn(),
   fetchPortfolio: jest.fn(),
+  fetchPortfolioBenchmark: jest.fn(),
   fetchPortfolios: jest.fn(),
 }));
 
@@ -26,6 +28,7 @@ beforeEach(() => {
   fetchReports.mockResolvedValue([]);
   fetchReportAgents.mockResolvedValue([]);
   fetchPortfolios.mockResolvedValue([{ id: 'default', name: 'Default portfolio' }]);
+  fetchPortfolioBenchmark.mockResolvedValue(null);
   fetchPortfolio.mockResolvedValue({ currency: 'USD', initialCapital: 100000, cash: 100000, equity: 100000, marketValue: 0,
     totalPnl: 0, returnPercent: 0, realizedPnl: 0, unrealizedPnl: 0, positions: [], trades: [], history: [] });
 });

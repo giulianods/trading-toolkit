@@ -1,12 +1,18 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import Portfolio from './Portfolio';
-import { createPortfolio, fetchPortfolio, fetchPortfolios } from '../api';
+import TradePriceChart from './TradePriceChart';
+import { createPortfolio, fetchPortfolio, fetchPortfolioBenchmark, fetchPortfolios, fetchQuoteHistory } from '../api';
 
-jest.mock('../api', () => ({ createPortfolio: jest.fn(), fetchPortfolio: jest.fn(), fetchPortfolios: jest.fn() }));
+jest.mock('../api', () => ({
+  createPortfolio: jest.fn(), fetchPortfolio: jest.fn(), fetchPortfolioBenchmark: jest.fn(),
+  fetchPortfolios: jest.fn(), fetchQuoteHistory: jest.fn(),
+}));
 
 const defaultAccount = { id: 'default', name: 'Default portfolio' };
 beforeEach(() => {
   fetchPortfolios.mockResolvedValue([defaultAccount]);
+  fetchPortfolioBenchmark.mockResolvedValue(null);
+  fetchQuoteHistory.mockClear();
 });
 
 test('shows calculation help on demand and omits the opening balance panel', async () => {
@@ -30,25 +36,130 @@ test('shows calculation help on demand and omits the opening balance panel', asy
   expect(screen.getByText(/365.25-day year/)).toBeVisible();
 });
 
-test('shows matched trades with expandable fills alongside the original activity', async () => {
+test('shows only fully closed trades and loads their charts and fills on expansion', async () => {
   const openedAt = '2026-04-01T10:00:00Z';
   const soldAt = '2026-04-02T10:00:00Z';
   const buy = { id: 'buy', ticker: 'ABC', side: 'buy', quantity: 3, price: 10, fees: 0, executedAt: openedAt };
-  const sell = { id: 'sell', ticker: 'ABC', side: 'sell', quantity: 1, price: 15, fees: 1, executedAt: soldAt };
-  fetchPortfolio.mockResolvedValueOnce({ currency: 'RON', initialCapital: 1000, cash: 984, equity: 1014, marketValue: 30,
-    realizedPnl: 4, unrealizedPnl: 10, totalPnl: 14, returnPercent: 1.4, positions: [], history: [], trades: [sell, buy],
-    tradeHistory: [{ ticker: 'ABC', openedAt, lastFillAt: soldAt, boughtQuantity: 3, soldQuantity: 1,
-      remainingQuantity: 2, buyCost: 30, sellProceeds: 14, realizedPnl: 4, fillIds: ['buy', 'sell'] }] });
+  const add = { ...buy, id: 'add', quantity: 1, price: 18, fees: 2, executedAt: '2026-04-01T11:00:00Z' };
+  const trim = { ...add, id: 'trim', side: 'sell', price: 13, fees: 0, executedAt: '2026-04-01T12:00:00Z' };
+  const sell = { id: 'sell', ticker: 'ABC', side: 'sell', quantity: 3, price: 16, fees: 1, executedAt: soldAt };
+  const open = { ...buy, id: 'open', ticker: 'XYZ' };
+  const quotes = Array.from({ length: 185 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)))
+    .filter(date => date.getUTCDay() % 6 !== 0)
+    .map(date => ({ day: date.toISOString().slice(0, 10), o: 11, h: 14, l: 9, c: 12 }))
+    .filter(quote => quote.day !== soldAt.slice(0, 10));
+  fetchQuoteHistory.mockResolvedValueOnce(quotes);
+  fetchPortfolio.mockResolvedValueOnce({ currency: 'RON', initialCapital: 1000, cash: 980, equity: 1010, marketValue: 30,
+    realizedPnl: 10, unrealizedPnl: 0, totalPnl: 10, returnPercent: 1, positions: [], history: [], trades: [sell, trim, add, buy, open],
+    tradeHistory: [{ ticker: 'ABC', openedAt, closedAt: soldAt, boughtQuantity: 4, soldQuantity: 4,
+      remainingQuantity: 0, buyCost: 50, sellProceeds: 60, realizedPnl: 10, fillIds: ['buy', 'add', 'trim', 'sell'] },
+    { ticker: 'XYZ', openedAt, boughtQuantity: 3, soldQuantity: 1, remainingQuantity: 2, fillIds: ['open'] }] });
   render(<Portfolio market={{ id: 'ro-bvb', country: 'ro', provider: 'bvb', label: 'RO BVB' }} />);
   const table = await screen.findByRole('table', { name: 'Trade history' });
-  expect(within(table).getByText('Partial exit')).toBeVisible();
+  expect(within(table).queryByText('XYZ')).toBeNull();
+  expect(fetchQuoteHistory).not.toHaveBeenCalled();
   const toggle = within(table).getByRole('button', { name: 'ABC' });
   fireEvent.click(toggle);
   const fills = within(table).getByRole('table', { name: /ABC fills/ });
-  expect(within(fills).getAllByRole('row').slice(1).map(row => row.cells[1].textContent)).toEqual(['buy', 'sell']);
-  expect(within(screen.getByRole('table', { name: 'Activity' })).getAllByRole('row')).toHaveLength(3);
+  const chart = within(table).getByRole('figure', { name: /ABC price chart/ });
+  expect(await within(chart).findByText('Daily candlesticks')).toBeVisible();
+  const candles = chart.querySelectorAll('.trade-candle');
+  const before = quotes.filter(q => q.day < openedAt.slice(0, 10));
+  const after = quotes.filter(q => q.day > soldAt.slice(0, 10));
+  expect(candles).toHaveLength(76);
+  expect(candles[0]).toHaveTextContent(before.at(-45).day);
+  expect(candles[75]).toHaveTextContent(after[29].day);
+  const buyPoint = within(chart).getByRole('button', { name: /Buy 3 at .*10.* on 2026-04-01/ });
+  const sellPoint = within(chart).getByRole('button', { name: /Sell 3 at .*16.* on 2026-04-02/ });
+  expect(parseFloat(sellPoint.style.left)).toBeGreaterThan(parseFloat(buyPoint.style.left));
+  expect(parseFloat(sellPoint.style.top)).toBeLessThan(parseFloat(buyPoint.style.top));
+  expect(parseFloat(buyPoint.style.left)).toBeCloseTo(Number(candles[45].querySelector('line').getAttribute('x1')) / 10);
+  const rays = chart.querySelectorAll('.trade-execution-ray');
+  const lastWickX = Number(candles[75].querySelector('line').getAttribute('x1'));
+  expect(rays).toHaveLength(2);
+  for (const [i, marker] of [buyPoint, sellPoint].entries()) {
+    expect(Number(rays[i].getAttribute('x1')) / 10).toBeCloseTo(parseFloat(marker.style.left));
+    expect(Number(rays[i].getAttribute('y1')) / 2.2).toBeCloseTo(parseFloat(marker.style.top));
+    expect(rays[i].getAttribute('y2')).toBe(rays[i].getAttribute('y1'));
+    expect(Number(rays[i].getAttribute('x2'))).toBeLessThan(1000);
+    expect(Number(rays[i].getAttribute('x2'))).toBeGreaterThan(lastWickX);
+  }
+  const guides = within(chart).getByRole('group', { name: 'Price change from average buy' });
+  const price = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'RON' });
+  const lines = chart.querySelectorAll('.trade-return-guide');
+  const labels = guides.querySelectorAll('span');
+  expect(Array.from(labels, label => label.textContent)).toEqual([
+    '+50%', '+45%', '+40%', '+35%', '+30%', '+25%', '+20%', '+15%', '+10%', '+5%', '−5%', '−10%', '−15%',
+  ]);
+  expect(within(guides).getByText('+5%')).toHaveAttribute('title', price.format(12.6));
+  expect(within(guides).getByText('−15%')).toHaveAttribute('title', price.format(10.2));
+  expect(lines).toHaveLength(labels.length);
+  for (const [i, label] of Array.from(labels).entries()) {
+    expect(Number(lines[i].getAttribute('y1'))).toBeCloseTo(parseFloat(label.style.top) * 2.2);
+  }
+  expect(within(fills).getAllByRole('row').slice(1).map(row => row.cells[1].textContent)).toEqual(['buy', 'buy', 'sell', 'sell']);
+  expect(within(screen.getByRole('table', { name: 'Activity' })).getAllByRole('row')).toHaveLength(6);
   fireEvent.click(toggle);
   expect(within(table).queryByRole('table', { name: /ABC fills/ })).toBeNull();
+});
+
+test('leaves room for the exit ray when the final fill is on the latest candle', async () => {
+  const quotes = Array.from({ length: 30 }, (_, i) => ({
+    day: `2026-04-${String(i + 1).padStart(2, '0')}`, o: 11, h: 14, l: 9, c: 12,
+  }));
+  const fills = [
+    { side: 'buy', quantity: 3, price: 10, executedAt: '2026-04-01T10:00:00Z' },
+    { side: 'sell', quantity: 3, price: 10, executedAt: '2026-04-30T10:00:00Z' },
+  ];
+  fetchQuoteHistory.mockResolvedValueOnce(quotes);
+  render(<TradePriceChart market={{ country: 'ro' }} ticker="ABC" fills={fills} currency="RON" />);
+  const chart = screen.getByRole('figure', { name: /ABC price chart/ });
+  expect(await within(chart).findByText('Daily candlesticks')).toBeVisible();
+  const entry = chart.querySelector('.trade-execution-ray.trade-ray-entry');
+  const exit = chart.querySelector('.trade-execution-ray.trade-ray-exit');
+  expect(exit.getAttribute('y1')).toBe(entry.getAttribute('y1'));
+  expect(Number(exit.getAttribute('x1'))).toBeGreaterThan(Number(entry.getAttribute('x1')));
+  expect(Number(exit.getAttribute('x2')) - Number(exit.getAttribute('x1'))).toBeGreaterThanOrEqual(99.9);
+});
+
+test('shares the trade crosshair across candles and volume and supports keyboard navigation', async () => {
+  const ohlc = { o: 11, h: 14, l: 9, c: 12 };
+  fetchQuoteHistory.mockResolvedValueOnce([
+    { ...ohlc, day: '2026-04-01', v: 1500 }, { ...ohlc, day: '2026-04-06' }, { ...ohlc, day: '2026-04-07', v: 0 },
+  ]);
+  const fills = [
+    { side: 'buy', quantity: 3, price: 10, executedAt: '2026-04-01T10:00:00Z' },
+    { side: 'sell', quantity: 3, price: 12, executedAt: '2026-04-02T10:00:00Z' },
+  ];
+  render(<TradePriceChart market={{ country: 'ro' }} ticker="ABC" fills={fills} currency="RON" />);
+  const chart = screen.getByRole('figure', { name: /ABC price chart/ });
+  const plot = within(chart).getByRole('group', { name: /Trade price chart/ });
+  await within(chart).findByText('Volume');
+  const volume = chart.querySelector('.trade-volume-plot');
+  expect(volume.querySelectorAll('.trade-volume-bar')).toHaveLength(2);
+  const wick = plot.querySelector('.trade-candle line');
+  const volumeBar = volume.querySelector('.trade-volume-bar');
+  expect(Number(volumeBar.getAttribute('x')) + Number(volumeBar.getAttribute('width')) / 2)
+    .toBeCloseTo(Number(wick.getAttribute('x1')));
+  plot.getBoundingClientRect = () => ({ left: 100, top: 100, width: 500, height: 300 });
+  volume.getBoundingClientRect = () => ({ left: 100, top: 410, width: 500, height: 80 });
+  const move = (element, clientY) => fireEvent(element, new MouseEvent('pointermove', { bubbles: true, clientX: 150, clientY }));
+  move(plot, 250);
+  const dateLabel = () => chart.querySelector('.equity-axis-date');
+  const readout = document.getElementById(plot.getAttribute('aria-describedby'));
+  expect(dateLabel()).toHaveTextContent('2026-04-01');
+  expect(readout).toHaveTextContent(`Volume ${new Intl.NumberFormat().format(1500)}`);
+  expect(chart.querySelector('.trade-price-axis .trade-crosshair-label')).toBeVisible();
+  expect(Number(plot.querySelectorAll('.trade-crosshair')[1].getAttribute('y1'))).toBeCloseTo(110);
+  expect(volume.querySelector('.trade-crosshair').getAttribute('x1')).toBe(plot.querySelector('.trade-crosshair').getAttribute('x1'));
+  move(volume, 450);
+  expect(volume.querySelectorAll('.trade-crosshair')).toHaveLength(2);
+  expect(chart.querySelector('.trade-volume-axis .trade-crosshair-label')).toHaveTextContent(new Intl.NumberFormat().format(1500));
+  fireEvent.keyDown(plot, { key: 'ArrowRight' });
+  expect(dateLabel()).toHaveTextContent('2026-04-02');
+  expect(readout).toHaveTextContent('No stored daily prices for this session.');
+  fireEvent.keyDown(plot, { key: 'Escape' });
+  expect(dateLabel()).toBeNull();
 });
 
 test('switches between separate manager track records and selects a newly created portfolio', async () => {

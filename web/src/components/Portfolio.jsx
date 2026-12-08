@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { fetchPortfolio, fetchPortfolios } from '../api';
+import { fetchPortfolio, fetchPortfolioBenchmark, fetchPortfolios } from '../api';
 import EquityChart from './EquityChart';
 import TradeHistory, { TradeFills } from './TradeHistory';
 import PortfolioAccounts from './PortfolioAccounts';
@@ -32,6 +32,7 @@ export default function Portfolio({ market }) {
   const [accounts, setAccounts] = useState([{ id: 'default', name: 'Default portfolio' }]);
   const [selected, setSelected] = useState('default');
   const [directoryError, setDirectoryError] = useState(null);
+  const [benchmark, setBenchmark] = useState(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -39,6 +40,16 @@ export default function Portfolio({ market }) {
     fetchPortfolios(market, controller.signal).then(result => {
       if (!controller.signal.aborted) setAccounts(result);
     }).catch(e => { if (!controller.signal.aborted) setDirectoryError(e.message); });
+    return () => controller.abort();
+  }, [market, refresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchPortfolioBenchmark(market, controller.signal).then(result => {
+      if (!controller.signal.aborted) setBenchmark(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setBenchmark(null);
+    });
     return () => controller.abort();
   }, [market, refresh]);
 
@@ -52,11 +63,11 @@ export default function Portfolio({ market }) {
     <div className="section-title"><div><h1>Portfolio</h1><p>{market.label} · Cash account</p></div><button className="secondary-button" onClick={() => setRefresh(v => v + 1)}>Refresh portfolio</button></div>
     <PortfolioAccounts market={market} accounts={accounts} selected={selected} onSelect={setSelected}
       onCreated={showCreated} directoryError={directoryError} />
-    <PortfolioDashboard key={selected} market={market} portfolioId={selected} refresh={refresh} />
+    <PortfolioDashboard key={selected} market={market} portfolioId={selected} refresh={refresh} benchmark={benchmark} />
   </section>;
 }
 
-function PortfolioDashboard({ market, portfolioId, refresh }) {
+function PortfolioDashboard({ market, portfolioId, refresh, benchmark }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -73,14 +84,15 @@ function PortfolioDashboard({ market, portfolioId, refresh }) {
         <div className="equity-summary"><span>Portfolio value</span><strong>{money(data.equity)}</strong><small className={pnlClass(data.totalPnl)}>{money(data.totalPnl)} ({metric(data.returnPercent, '%')}) all time</small></div>
         {[['Cash / buying power', data.cash], ['Invested', data.marketValue], ['Realized P/L', data.realizedPnl], ['Unrealized P/L', data.unrealizedPnl]].map(([label, value]) => <div key={label}><span>{label}</span><strong className={label.includes('P/L') ? pnlClass(value) : ''}>{money(value)}</strong></div>)}
       </div>
-      <EquityChart history={data.history} money={money} />
+      <EquityChart history={data.history} money={money} benchmark={benchmark} />
       {data.performance && <Performance stats={data.performance} />}
       <div className="panel"><div className="panel-heading"><h2>Positions</h2><span>{data.positions.length} holdings</span></div>
         {!data.positions.length ? <p className="section-empty">No open positions. Starting capital: {money(data.initialCapital)}.</p> : <div className="table-scroll"><table><thead><tr>{['Symbol', 'Quantity', 'Avg. entry', 'Last price', 'Market value', 'Unrealized P/L', 'Price as of'].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>
           {data.positions.map((p) => <tr key={p.ticker}><th>{p.ticker}</th><td>{number(p.quantity)}</td><td>{money(p.averageEntryPrice)}</td><td>{money(p.currentPrice)}</td><td>{money(p.marketValue)}</td><td className={pnlClass(p.unrealizedPnl)}>{money(p.unrealizedPnl)}</td><td>{p.priceSource === 'last_fill' ? 'Last fill (no close available)' : p.quoteDate}</td></tr>)}
         </tbody></table></div>}
       </div>
-      {data.tradeHistory && <TradeHistory groups={data.tradeHistory} trades={data.trades} money={money} number={number} />}
+      {data.tradeHistory && <TradeHistory market={market} groups={data.tradeHistory} trades={data.trades}
+        currency={data.currency} money={money} number={number} />}
       <div className="panel"><div className="panel-heading"><h2>Activity</h2><span>{data.trades.length} recorded fills</span></div>
         {!data.trades.length ? <p className="section-empty">Buy and sell records submitted by your agent will appear here.</p>
           : <TradeFills fills={data.trades} money={money} number={number} label="Activity" />}
