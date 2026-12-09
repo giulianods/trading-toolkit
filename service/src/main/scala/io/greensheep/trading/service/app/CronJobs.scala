@@ -70,6 +70,12 @@ object CronJobs {
   def startPriceProfile[R](market: MarketDefinition, refresh: ZIO[R, Throwable, Unit]): URIO[R & AppHealth, Unit] =
     AppHealth.markCronStarted *> supervised(market.id.job("quotes"), market.cron.quotes, refresh, ZoneId.of(market.timeZone))
 
+  def startIntradayProfile[R](market: MarketDefinition, refresh: ZIO[R, Throwable, Unit]): URIO[R & AppHealth, Unit] = {
+    val name = market.id.job("intraday")
+    (guarded(name, refresh) *> supervised(name, "0 0/5 * * * ?", refresh, ZoneId.of(market.timeZone)))
+      .forkDaemon.unit
+  }
+
   def startIndexProfile[R](market: MarketDefinition, refresh: ZIO[R, Throwable, Unit]): URIO[R & AppHealth, Unit] =
     supervised(market.id.job("indexes"), market.cron.quotes, refresh, ZoneId.of(market.timeZone))
 

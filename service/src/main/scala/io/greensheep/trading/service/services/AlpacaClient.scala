@@ -72,22 +72,31 @@ private[service] object AlpacaClient {
 
   def bars(symbols: Seq[String], start: LocalDate, end: LocalDate, now: Instant, pageSize: Int = 10000)
       : ZIO[Client, Throwable, Map[String, Seq[Quote]]] = {
+    if (end.isBefore(start)) ZIO.succeed(Map.empty)
+    else fetchBars(symbols, "1Day", start.atStartOfDay(zone).toInstant, barsEnd(end, now), pageSize)
+      .map(_.view.mapValues(_.map(_.quote).filter(q => !q.day.isBefore(start) && !q.day.isAfter(end))).toMap)
+  }
+
+  def intraday(symbols: Seq[String], start: Instant, end: Instant): ZIO[Client, Throwable, Map[String, Seq[Bar]]] =
+    fetchBars(symbols, "5Min", start, end, 10000)
+
+  private def fetchBars(symbols: Seq[String], timeframe: String, start: Instant, end: Instant, pageSize: Int)
+      : ZIO[Client, Throwable, Map[String, Seq[Bar]]] = {
     val params = Seq(
       "symbols" -> symbols.mkString(","),
-      "timeframe" -> "1Day",
+      "timeframe" -> timeframe,
       "feed" -> "sip",
       "adjustment" -> "split",
       "limit" -> pageSize.toString,
-      "start" -> start.atStartOfDay(zone).toInstant.toString,
-      "end" -> barsEnd(end, now).toString
+      "start" -> start.toString,
+      "end" -> end.toString
     )
 
-    def fetch(token: Option[String], accumulated: Map[String, Vector[Quote]])
-        : ZIO[Client, Throwable, Map[String, Seq[Quote]]] =
+    def fetch(token: Option[String], accumulated: Map[String, Vector[Bar]])
+        : ZIO[Client, Throwable, Map[String, Seq[Bar]]] =
       get[BarsPage]("https://data.alpaca.markets/v2/stocks/bars", params ++ token.map("page_token" -> _)).flatMap { page =>
         val merged = page.bars.getOrElse(Map.empty).foldLeft(accumulated) { case (all, (symbol, bars)) =>
-          val quotes = bars.iterator.map(_.quote).filter(q => !q.day.isBefore(start) && !q.day.isAfter(end))
-          all.updated(symbol, all.getOrElse(symbol, Vector.empty) ++ quotes)
+          all.updated(symbol, all.getOrElse(symbol, Vector.empty) ++ bars)
         }
         page.next.filter(_.nonEmpty) match {
           case None => ZIO.succeed(merged)

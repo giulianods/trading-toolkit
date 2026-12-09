@@ -6,7 +6,7 @@ import zio.http.{Client, URL}
 import zio.json.*
 import zio.json.ast.Json
 
-import java.time.LocalDate
+import java.time.{Instant, LocalDate}
 
 final class BvbClient(limiter: BvbRateLimiter) {
 
@@ -33,6 +33,13 @@ final class BvbClient(limiter: BvbRateLimiter) {
 
   def history(symbol: String, from: LocalDate, to: LocalDate, adjusted: Boolean = true): ZIO[Client, Throwable, Seq[BvbBar]] = {
     val raw = BvbHistoryRequest.buildUrl(symbol, from, to, adjusted = adjusted)
+    getHistory(symbol, raw)
+  }
+
+  def intraday(symbol: String, from: Instant, to: Instant, adjusted: Boolean): ZIO[Client, Throwable, Seq[BvbBar]] =
+    getHistory(symbol, BvbHistoryRequest.intradayUrl(symbol, from, to, adjusted))
+
+  private def getHistory(symbol: String, raw: String): ZIO[Client, Throwable, Seq[BvbBar]] =
     for {
       url <- decode(raw)
       response <- limiter.execute(BvbHttp.get(url))
@@ -43,7 +50,6 @@ final class BvbClient(limiter: BvbRateLimiter) {
         case other => ZIO.fail(new RuntimeException(s"BVB history status '$other' for $symbol: ${body.take(200)}"))
       }
     } yield bars
-  }
 
   def symbolInfo(symbol: String): ZIO[Client, Throwable, BvbSymbolInfo] = {
     val raw = BvbHistoryRequest.symbolInfoUrl(symbol)

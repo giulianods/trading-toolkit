@@ -63,6 +63,48 @@ paths:
               schema: {$ref: '#/components/schemas/IndexHistory'}
         '400': {$ref: '#/components/responses/BadRequestText'}
         '404': {description: Unknown market or index}
+  /markets/{country}/{provider}/quotes/{ticker}/intraday:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+      - $ref: '#/components/parameters/TickerParam'
+      - $ref: '#/components/parameters/IntradayDaysParam'
+    get:
+      operationId: get_intraday_stock_quotes
+      tags: [Quotes]
+      summary: Read stored five-minute stock prices and volume
+      description: Returns available bars for today by default. Coverage accumulates from the first collection day.
+      responses:
+        '200':
+          description: Five-minute stock OHLCV bars in ascending UTC timestamp order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IntradayHistory'}
+        '400': {$ref: '#/components/responses/BadRequestText'}
+        '404': {description: Unknown market or intraday stock source unavailable}
+  /markets/{country}/{provider}/indexes/intraday:
+    parameters:
+      - $ref: '#/components/parameters/CountryParam'
+      - $ref: '#/components/parameters/ProviderParam'
+      - $ref: '#/components/parameters/IntradayDaysParam'
+    get:
+      operationId: get_intraday_index_quotes
+      tags: [Indexes]
+      summary: Read stored five-minute benchmark index levels
+      parameters:
+        - in: query
+          name: name
+          required: true
+          description: Index name, symbol, or listed alias
+          schema: {type: string, minLength: 1, maxLength: 100}
+      responses:
+        '200':
+          description: Five-minute index OHLC levels in ascending UTC timestamp order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IntradayHistory'}
+        '400': {$ref: '#/components/responses/BadRequestText'}
+        '404': {description: Unknown market or index, or intraday index source unavailable}
   /markets/{country}/{provider}/report-agents:
     parameters:
       - $ref: '#/components/parameters/CountryParam'
@@ -939,6 +981,11 @@ components:
         enum: [application/json, text/csv]
         default: application/json
       description: Response format for quote history.
+    IntradayDaysParam:
+      name: days
+      in: query
+      description: Number of trailing calendar dates in the market timezone, including today
+      schema: {type: integer, minimum: 1, maximum: 21, default: 1}
     CountryParam:
       name: country
       in: path
@@ -995,6 +1042,26 @@ components:
           schema:
             type: string
   schemas:
+    IntradayHistory:
+      type: object
+      required: [symbol, source, intervalMinutes, bars]
+      properties:
+        symbol: {type: string}
+        source: {type: string, enum: [bvb, alpaca-sip, yahoo]}
+        intervalMinutes: {type: integer, enum: [5]}
+        bars:
+          type: array
+          items:
+            type: object
+            required: [start, open, high, low, close]
+            properties:
+              start: {type: string, format: date-time, description: UTC start of the five-minute interval}
+              open: {type: number, format: double}
+              high: {type: number, format: double}
+              low: {type: number, format: double}
+              close: {type: number, format: double}
+              volume: {type: integer, format: int64, minimum: 0, description: Traded shares for stock bars}
+
     ReportInput:
       type: object
       additionalProperties: false

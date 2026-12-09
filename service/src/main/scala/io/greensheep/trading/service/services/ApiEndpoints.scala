@@ -2,7 +2,7 @@ package io.greensheep.trading.service.services
 
 import io.github.zeal18.zio.mongodb.driver.MongoDatabase
 import io.greensheep.trading.core.types.{MarketId, MarketSources, WatchlistHistoryEntry, WatchlistSummary}
-import io.greensheep.trading.dataservice.{MarketStore, MongoDataRepo}
+import io.greensheep.trading.dataservice.{IntradayRepo, MarketStore, MongoDataRepo}
 import io.greensheep.trading.service.app.{AppHealth, AppStatus}
 import zio.*
 import zio.http.*
@@ -71,6 +71,19 @@ object ApiEndpoints {
       .databaseZIO(country, provider)
       .flatMap(db => effect.provide(ZLayer.succeed(db)))
       .catchAll(error => ZIO.succeed(handleError(error)))
+
+  private def intradayResponse(
+      store: MarketStore, country: String, provider: String, query: String, index: Boolean, req: Request
+  ): UIO[Response] = {
+    val result = for {
+      market <- ZIO.fromEither(store.resolve(country, provider))
+      days <- ZIO.fromEither(parseBoundedInt("days", req.url.queryParams.get("days"), 1, 1,
+        IntradayRepo.RetentionDays))
+      history <- IntradayServices.history(market, query, index, days)
+        .provide(ZLayer.succeed(store.database(market)))
+    } yield Response.json(history.toJson)
+    result.catchAll(error => ZIO.succeed(handleError(error)))
+  }
 
   private def pingEnabled(store: MarketStore): UIO[String] =
     ZIO
@@ -297,6 +310,14 @@ object ApiEndpoints {
         Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
           withMarket(store, country, provider)(IndexServices.history(MarketId.fromPath(country, provider).country,
             req.url.queryParams.get("name").getOrElse("")).map(value => Response.json(value.toJson)))
+        },
+      (Method.GET / "markets" / string("country") / string("provider") / "indexes" / "intraday") ->
+        Handler.fromFunctionZIO[(String, String, Request)] { case (country, provider, req) =>
+          intradayResponse(store, country, provider, req.url.queryParams.get("name").getOrElse(""), index = true, req)
+        },
+      (Method.GET / "markets" / string("country") / string("provider") / "quotes" / string("ticker") / "intraday") ->
+        Handler.fromFunctionZIO[(String, String, String, Request)] { case (country, provider, ticker, req) =>
+          intradayResponse(store, country, provider, ticker, index = false, req)
         },
       (Method.GET / "markets" / string("country") / string("provider") / "quotes" / string("ticker")) ->
         Handler.fromFunctionZIO[(String, String, String, Request)] { case (country, provider, ticker, req) =>

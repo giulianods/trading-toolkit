@@ -29,10 +29,12 @@ object IndexServices {
 
   private val eodhdSymbols = Map("SPX" -> "GSPC", "COMP" -> "IXIC", "TSX" -> "GSPTSE", "DAX" -> "GDAXI")
 
+  private[services] def yahooSymbol(symbol: String): String = s"^${eodhdSymbols.getOrElse(symbol, symbol)}"
+
   private[services] def source(country: String, index: MarketIndex, hasEodhd: Boolean): (String, String) = country match {
     case "ro" => "bvb" -> index.symbol
     case "jp" => "jquants" -> index.symbol
-    case "us" | "de" if !hasEodhd => "yahoo" -> s"^${eodhdSymbols.getOrElse(index.symbol, index.symbol)}"
+    case "us" | "de" if !hasEodhd => "yahoo" -> yahooSymbol(index.symbol)
     case _ => "eodhd" -> s"${eodhdSymbols.getOrElse(index.symbol, index.symbol)}.INDX"
   }
 

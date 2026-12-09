@@ -1,6 +1,6 @@
 package io.greensheep.trading.service.services
 
-import io.greensheep.trading.core.types.IndexBar
+import io.greensheep.trading.core.types.{IndexBar, IntradayBar}
 import io.greensheep.trading.core.utils.{HttpStatusException, TransientRetry}
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
@@ -19,6 +19,10 @@ private[services] object YahooIndexFeed {
   private final case class Envelope(chart: Chart) derives JsonDecoder
 
   def decode(body: String, symbol: String, zone: ZoneId): Either[String, Seq[IndexBar]] =
+    decodeBars(body, symbol).map(_.map(bar =>
+      IndexBar(bar.start.atZone(zone).toLocalDate, bar.open, bar.high, bar.low, bar.close)))
+
+  private def decodeBars(body: String, symbol: String): Either[String, Seq[IntradayBar]] =
     for {
       envelope <- body.fromJson[Envelope]
       series <- envelope.chart.result.flatMap(_.find(_.meta.symbol == symbol)).toRight(s"Yahoo Finance returned no series for $symbol")
@@ -29,15 +33,24 @@ private[services] object YahooIndexFeed {
           high <- prices.high.lift(i).flatten
           low <- prices.low.lift(i).flatten
           close <- prices.close.lift(i).flatten
-        } yield IndexBar(Instant.ofEpochSecond(timestamp).atZone(zone).toLocalDate, open, high, low, close)
+        } yield IntradayBar(Instant.ofEpochSecond(timestamp), open, high, low, close, None)
       }
     }
 
   def history(symbol: String, from: LocalDate, to: LocalDate, zone: ZoneId): ZIO[Client, Throwable, Seq[IndexBar]] = {
+    request(symbol, "1d", from.atStartOfDay(zone).toInstant, to.plusDays(1).atStartOfDay(zone).toInstant)
+      .flatMap(body => ZIO.fromEither(decode(body, symbol, zone)).mapError(new IllegalStateException(_)))
+  }
+
+  def intraday(symbol: String, from: Instant, to: Instant): ZIO[Client, Throwable, Seq[IntradayBar]] =
+    request(symbol, "5m", from, to)
+      .flatMap(body => ZIO.fromEither(decodeBars(body, symbol)).mapError(new IllegalStateException(_)))
+
+  private def request(symbol: String, interval: String, from: Instant, to: Instant): ZIO[Client, Throwable, String] = {
     val encoded = URLEncoder.encode(symbol, UTF_8)
     val endpoint = s"https://query1.finance.yahoo.com/v8/finance/chart/$encoded"
-    val dates = QueryParams("interval" -> "1d", "period1" -> from.atStartOfDay(zone).toEpochSecond.toString,
-      "period2" -> to.plusDays(1).atStartOfDay(zone).toEpochSecond.toString)
+    val dates = QueryParams("interval" -> interval, "period1" -> from.getEpochSecond.toString,
+      "period2" -> to.getEpochSecond.toString)
     ZIO.scoped {
       for {
         url <- ZIO.fromEither(URL.decode(endpoint))
@@ -47,8 +60,7 @@ private[services] object YahooIndexFeed {
         response <- client.request(request)
         _ <- ZIO.fail(HttpStatusException(response.status.code, s"Yahoo Finance $symbol request failed")).when(!response.status.isSuccess)
         body <- response.body.asString
-        bars <- ZIO.fromEither(decode(body, symbol, zone)).mapError(error => new IllegalStateException(error))
-      } yield bars
+      } yield body
     }.retry(TransientRetry.http)
   }
 }

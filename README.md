@@ -164,6 +164,25 @@ With index jobs enabled, startup backfills up to 23 months through the latest co
 
 Use `GET /markets/{country}/{provider}/indexes` or MCP `list_market_indexes` to discover symbols, names, and aliases. Use `GET /markets/{country}/{provider}/indexes/history?name=S%26P%20500` or MCP `get_index_history` with `{"country":"us","provider":"alpaca","name":"S&P 500"}` to retrieve daily OHLC levels and the source. A known index has an empty `bars` array before its first successful backfill.
 
+## Intraday stock and index quotes
+
+The scheduler refreshes five-minute bars during the trading day and retains 21
+market-local calendar dates including today. Collection starts with the current
+market date. `TTK_SKIP_CRON` also disables intraday refresh and cleanup.
+
+- RO BVB uses the BVB chart feed for stock OHLCV and BET index levels.
+- US stocks use Alpaca SIP with the existing Alpaca credentials and roughly 15
+  minutes of delay. US Massive profiles can also collect from Alpaca when those
+  credentials are configured.
+- US benchmark index levels come from Yahoo Finance. Index bars contain OHLC
+  levels and omit volume.
+
+MCP calls accept `days` from 1 to 21, defaulting to 1. Bars are returned in
+ascending UTC timestamp order.
+
+- `get_intraday_stock_quotes` with `{"country":"ro","provider":"bvb","ticker":"TLV"}`
+- `get_intraday_index_quotes` with `{"country":"us","provider":"alpaca","name":"S&P 500","days":7}`
+
 ## Connect an agent through MCP
 
 Start the backend using the setup below. In your agent's MCP server settings,

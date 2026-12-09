@@ -8,7 +8,7 @@ import io.greensheep.providers.jquants.JquantsClient
 import io.greensheep.providers.massive.MassiveAsyncApi
 import io.greensheep.providers.xetra.XetraClient
 import io.greensheep.trading.core.types.{MarketDefinition, MarketId, MarketIndex}
-import io.greensheep.trading.dataservice.{MarketStore, MongoDataRepo}
+import io.greensheep.trading.dataservice.{IntradayRepo, MarketStore, MongoDataRepo}
 import io.greensheep.trading.service.app.{AppHealth, CronJobs}
 import zio.*
 import zio.http.Client
@@ -86,6 +86,9 @@ final class MarketDataServices private (client: MongoClient, store: MarketStore,
       _ <- CronJobs.guarded(market.id.job("indexes"), IndexServices.refresh(market)).forkDaemon
         .when(indexes.nonEmpty && (!skipInitialization || !skipCron))
       _ <- CronJobs.startIndexProfile(market, IndexServices.refresh(market)).when(indexes.nonEmpty && !skipCron)
+      _ <- (IntradayRepo.ensureIndexes *>
+        IntradayServices.collector(market).flatMap(CronJobs.startIntradayProfile(market, _)))
+        .when(!skipCron && IntradayServices.supported(market))
     } yield ()).provideSomeLayer[Environment](dbLayer)
   }
 }
